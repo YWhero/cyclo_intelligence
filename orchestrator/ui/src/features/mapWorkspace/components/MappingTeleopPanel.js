@@ -18,12 +18,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MISSION_TEXT_MUTED } from "../lib/theme";
 import { isTextInputTarget } from "../lib/dom";
 import { ActionButton, Panel, SessionRow } from "./primitives";
-import { useNavigationRosTopic } from "../../../hooks/useNavigationRosTopic";
+import { useNavigationRosTopic, useNavigationRosPublisher } from "../../../hooks/useNavigationRosTopic";
 
-// The leader merges UI input with its physical joystick, then continuously
-// publishes the existing /cmd_vel recording and follower command stream.
-export const TELEOP_TOPIC = "/leader/mission_canvas_mobile/cmd_vel";
-export const TELEOP_READY_TOPIC = "/leader/mission_canvas_mobile/ready";
+// Use the existing follower command stream without requiring a leader process.
+export const TELEOP_TOPIC = "/cmd_vel";
 
 export const TELEOP_MESSAGE_TYPE = "geometry_msgs/msg/Twist";
 
@@ -41,9 +39,9 @@ export function clampNumber(value, min, max) {
   return Math.min(Math.max(number, min), max);
 }
 
-export function teleopTwist({ linearX = 0, angularZ = 0 }) {
+export function teleopTwist({ linearX = 0, linearY = 0, angularZ = 0 }) {
   return {
-    linear: { x: linearX, y: 0, z: 0 },
+    linear: { x: linearX, y: linearY, z: 0 },
     angular: { x: 0, y: 0, z: angularZ },
   };
 }
@@ -94,14 +92,36 @@ export function TeleopButton({
   );
 }
 
-export default function MappingTeleopPanel({ disabled, onPublish, onMessage, embedded = false }) {
-  const { topicData: readyMessage } = useNavigationRosTopic(
-    TELEOP_READY_TOPIC, { staleMs: 1000, throttleMs: 100 });
-  const effectiveDisabled = disabled || readyMessage?.data?.data !== true;
+export default function MappingTeleopPanel({ disabled, onPublish, onMessage, embedded = false, onMovingChange }) {
+  const { topicData: modelMessage } = useNavigationRosTopic(
+    "/control/model_active", { staleMs: 2000, throttleMs: 50 });
+  const { topicData: bringdownMessage } = useNavigationRosTopic(
+    "/control/bringdown_active", { staleMs: 2000, throttleMs: 50 });
+  const [modelActive, setModelActive] = useState(false);
+  const [bringdownActive, setBringdownActive] = useState(false);
+  useEffect(() => {
+    if (typeof modelMessage?.data?.data === "boolean") setModelActive(modelMessage.data.data);
+  }, [modelMessage]);
+  useEffect(() => {
+    if (typeof bringdownMessage?.data?.data === "boolean") setBringdownActive(bringdownMessage.data.data);
+  }, [bringdownMessage]);
+  const interrupted = modelActive || bringdownActive;
+  const effectiveDisabled = disabled || interrupted;
   const [linearSpeed, setLinearSpeed] = useState(TELEOP_DEFAULT_LINEAR_SPEED);
   const [angularSpeed, setAngularSpeed] = useState(TELEOP_DEFAULT_ANGULAR_SPEED);
   const [activated, setActivated] = useState(false);
   const [activeLabel, setActiveLabel] = useState("");
+  useEffect(() => { onMovingChange?.(!!activeLabel); }, [activeLabel, onMovingChange]);
+  useEffect(() => () => onMovingChange?.(false), [onMovingChange]);
+  const publishActive = useNavigationRosPublisher();
+  useEffect(() => {
+    if (!activated || effectiveDisabled) return undefined;
+    const heartbeat = () => { void publishActive(
+      "/control/mapping_active/mobile", "std_msgs/msg/Bool", { data: true }).catch(() => {}); };
+    heartbeat();
+    const timer = window.setInterval(heartbeat, 200);
+    return () => window.clearInterval(timer);
+  }, [activated, effectiveDisabled, publishActive]);
   const activeMotionRef = useRef(null);
   const controlsDisabled = effectiveDisabled || !activated;
 
@@ -143,7 +163,7 @@ export default function MappingTeleopPanel({ disabled, onPublish, onMessage, emb
 
   useEffect(() => {
     if (effectiveDisabled) {
-      if (activated || activeMotionRef.current) {
+      if (!interrupted && (activated || activeMotionRef.current)) {
         publishMotion(TELEOP_STOP);
       }
       activeMotionRef.current = null;
@@ -157,7 +177,7 @@ export default function MappingTeleopPanel({ disabled, onPublish, onMessage, emb
       }
     }, TELEOP_REPEAT_MS);
     return () => window.clearInterval(interval);
-  }, [activated, effectiveDisabled, publishMotion]);
+  }, [activated, effectiveDisabled, interrupted, publishMotion]);
 
   useEffect(() => () => {
     if (activeMotionRef.current) {
@@ -181,6 +201,8 @@ export default function MappingTeleopPanel({ disabled, onPublish, onMessage, emb
   }, [stopTeleop]);
 
   const commandByKey = useMemo(() => ({
+    q: { label: "Q", motion: { linearX: 0, linearY: linearSpeed, angularZ: 0 } },
+    e: { label: "E", motion: { linearX: 0, linearY: -linearSpeed, angularZ: 0 } },
     w: {
       label: "W",
       motion: { linearX: linearSpeed, angularZ: 0 },
@@ -246,9 +268,11 @@ export default function MappingTeleopPanel({ disabled, onPublish, onMessage, emb
   const updateLinearSpeed = (value) => {
     const nextSpeed = clampNumber(value, 0.05, 1.2);
     setLinearSpeed(nextSpeed);
-    if (activeMotionRef.current?.linearX) {
-      const direction = Math.sign(activeMotionRef.current.linearX);
-      const nextMotion = { linearX: direction * nextSpeed, angularZ: 0 };
+    if (activeMotionRef.current?.linearX || activeMotionRef.current?.linearY) {
+      const current = activeMotionRef.current;
+      const nextMotion = current.linearY
+        ? { linearX: 0, linearY: Math.sign(current.linearY) * nextSpeed, angularZ: 0 }
+        : { linearX: Math.sign(current.linearX) * nextSpeed, angularZ: 0 };
       activeMotionRef.current = nextMotion;
       publishMotion(nextMotion);
     }
@@ -279,11 +303,11 @@ export default function MappingTeleopPanel({ disabled, onPublish, onMessage, emb
       <div className="flex items-center justify-between gap-2">
         {embedded && <strong className="text-xs">Mobile Teleop</strong>}
         <div className="text-xs" style={{ color: MISSION_TEXT_MUTED }}>
-          {disabled ? "Unavailable" : effectiveDisabled ? "Waiting for leader controller" : activated ? "Active" : "Inactive"}
+          {disabled ? "Unavailable" : bringdownActive ? "Bringdown active" : modelActive ? "Model inference active" : activated ? "Active" : "Inactive"}
         </div>
         <ActionButton
           active={activated}
-          disabled={effectiveDisabled}
+          disabled={effectiveDisabled || !!activeLabel}
           onClick={activated ? deactivateTeleop : activateTeleop}
           variant="secondary"
         >
@@ -297,7 +321,9 @@ export default function MappingTeleopPanel({ disabled, onPublish, onMessage, emb
         className="grid gap-4 min-h-0 outline-none"
       >
         <div className="grid grid-cols-3 gap-2 justify-self-center">
-          <div />
+          <TeleopButton active={activeLabel === "Q"} disabled={controlsDisabled} title="Strafe left"
+            onStart={() => startTeleop("Q", { linearX: 0, linearY: linearSpeed, angularZ: 0 })}
+            onStop={stopTeleop}>Q</TeleopButton>
           <TeleopButton
             active={activeLabel === "W"}
             disabled={controlsDisabled}
@@ -307,7 +333,9 @@ export default function MappingTeleopPanel({ disabled, onPublish, onMessage, emb
           >
             W
           </TeleopButton>
-          <div />
+          <TeleopButton active={activeLabel === "E"} disabled={controlsDisabled} title="Strafe right"
+            onStart={() => startTeleop("E", { linearX: 0, linearY: -linearSpeed, angularZ: 0 })}
+            onStop={stopTeleop}>E</TeleopButton>
           <TeleopButton
             active={activeLabel === "A"}
             disabled={controlsDisabled}
@@ -317,14 +345,7 @@ export default function MappingTeleopPanel({ disabled, onPublish, onMessage, emb
           >
             A
           </TeleopButton>
-          <TeleopButton
-            disabled={controlsDisabled}
-            title="Stop"
-            onStart={stopTeleop}
-            onStop={stopTeleop}
-          >
-            0
-          </TeleopButton>
+          <div aria-hidden="true" className="h-12 w-14" />
           <TeleopButton
             active={activeLabel === "D"}
             disabled={controlsDisabled}
@@ -388,7 +409,7 @@ export default function MappingTeleopPanel({ disabled, onPublish, onMessage, emb
         </div>
       </div>
       <p className="text-xs m-0" style={{ color: MISSION_TEXT_MUTED }}>
-        Activate arms the controls. Hold W / A / S / D or a direction button to move; release to stop.
+        Hold W / S to move forward/back, A / D to turn, Q / E to strafe left/right. Release to stop.
       </p>
     </Container>
   );

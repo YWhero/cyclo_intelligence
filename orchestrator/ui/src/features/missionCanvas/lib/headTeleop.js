@@ -4,10 +4,10 @@ import { JointTeleopClient } from "./jointTeleop";
 
 // SG2 follower launch remaps head_controller/joint_trajectory to this topic.
 export const HEAD_TOPIC = "/leader/joystick_controller_left/joint_trajectory";
-export const HEAD_COMMAND_TOPIC = "/leader/mission_canvas_head/joint_trajectory";
+export const HEAD_COMMAND_TOPIC = HEAD_TOPIC;
 export const HEAD_JOINTS = ["head_joint1", "head_joint2"];
 // ffw_description/urdf/follower/body/ffw_body.urdf.xacro (1022 / SG2).
-export const HEAD_LIMITS = [[-0.2317, 0.83], [-0.35, 0.35]];
+export const HEAD_LIMITS = [[-0.2317, 0.6951], [-0.35, 0.35]];
 export const HEAD_DIRECTIONS = {
   up: [0, -1], down: [0, 1], left: [1, 1], right: [1, -1],
 };
@@ -44,10 +44,19 @@ export class HeadTeleopClient extends JointTeleopClient {
     super(ros, {
       id: "head", label: "Head", topic: HEAD_COMMAND_TOPIC,
       commandTopic: HEAD_TOPIC, ignoredCommandFrames: ["leader_joystick_controller"],
-      requireKnownCommand: true,
       controller: "head_controller",
+      joints: HEAD_JOINTS, goalTolerance: .01,
       limits: HEAD_LIMITS, directions: HEAD_DIRECTIONS, axisLabels: ["Pitch", "Yaw"],
       positions: headPositions, trajectory: headTrajectory,
     }, now);
+  }
+
+  moveMax(direction) {
+    if (!this.positions || !["up", "down"].includes(direction)) return false;
+    const target = [...this.positions];
+    target[0] = direction === "up"
+      ? Math.min(target[0], HEAD_LIMITS[0][0] + LIMIT_MARGIN_RAD)
+      : Math.max(target[0], HEAD_LIMITS[0][1] - LIMIT_MARGIN_RAD);
+    return this.moveTo(target, Math.max(.3, Math.abs(target[0] - this.positions[0]) / .2), `max-${direction}`);
   }
 }

@@ -33,14 +33,26 @@ test("requires fresh measured joints and active controller; activation alone sen
   expect(client.publisher.name).toBe(HEAD_COMMAND_TOPIC);
   expect(client.commandSubscription.name).toBe(HEAD_TOPIC);
 });
-test("a stopped leader stream blocks activation and cancels active teleop", () => {
+test("head activation works without a leader command stream", () => {
   state(); client.tick();
   client.service.callService.mock.calls.at(-1)[1]({ controller: [{ name: "head_controller", state: "active" }] });
-  expect(client.blocker()).toMatch(/Waiting for leader head command stream/);
-  ready(); expect(client.activate()).toBe(true);
-  time = 1001; state(); client.tick();
-  expect(client.active).toBe(false);
+  expect(client.blocker()).toBe("");
+  expect(client.activate()).toBe(true);
   expect(client.publisher.publish).not.toHaveBeenCalled();
+});
+test.each([0, 1])("higher priority %s holds the current position before releasing control", (index) => {
+  ready(); client.activate(); client.start("up");
+  const before = client.publisher.publish.mock.calls.length;
+  const update = client.prioritySubscriptions[index].subscribe.mock.calls[0][0];
+  update({ data: true });
+  expect(client.active).toBe(false);
+  expect(client.direction).toBeNull();
+  expect(client.publisher.publish).toHaveBeenCalledTimes(before + 1);
+  expect(client.publisher.unadvertise).toHaveBeenCalled();
+  expect(client.activate()).toBe(false);
+  update({ data: false });
+  expect(client.active).toBe(false);
+  expect(client.activate()).toBe(true);
 });
 test("rejects the actual 1022 out-of-range posture and malformed state", () => {
   ready(); state([0.926524, 0.004602]);
@@ -121,4 +133,28 @@ test("a delayed controller response cannot revive its expired request", () => {
   client.tick(); const callback = client.service.callService.mock.calls[0][1];
   time = 1001; state(); callback({ controller: [{ name: "head_controller", state: "active" }] });
   expect(client.activate()).toBe(false);
+});
+
+test("Max Up sends one continuous position-only linear trajectory and finishes on feedback", () => {
+  ready(); client.activate(); expect(client.moveMax("up")).toBe(true);
+  const message = client.publisher.publish.mock.calls[0][0];
+  expect(message.points).toHaveLength(2);
+  expect(message.points[0].positions).toEqual([0.5, 0]);
+  expect(message.points[1].positions[0]).toBeCloseTo(HEAD_LIMITS[0][0] + 0.01);
+  expect(message.points[1].positions[1]).toBe(0);
+  expect(message.points[1].velocities).toBeUndefined();
+  expect(message.points[1].time_from_start.sec).toBeGreaterThan(0);
+  for (let i = 1; i <= 4; i += 1) { time = i * 150; state(); client.tick(); }
+  expect(client.publisher.publish).toHaveBeenCalledTimes(1);
+  expect(client.direction).toBe("max-up");
+  time = client.motionExpectedEnd; client.controllerAt = time;
+  state(message.points[1].positions); client.tick();
+  expect(client.direction).toBeNull();
+});
+test("an interrupt cancels Max motion with a current-position hold", () => {
+  ready(); client.activate(); client.moveMax("down");
+  client.prioritySubscriptions[0].subscribe.mock.calls[0][0]({ data: true });
+  expect(client.active).toBe(false);
+  expect(client.direction).toBeNull();
+  expect(client.publisher.publish.mock.calls.at(-1)[0].points[0].positions).toEqual([0.5, 0]);
 });

@@ -25,6 +25,7 @@ from pathlib import Path
 import threading
 import time
 import traceback
+from std_msgs.msg import Bool
 from typing import Optional
 
 from ament_index_python.packages import get_package_share_directory
@@ -541,6 +542,10 @@ class OrchestratorNode(Node):
 
     def _init_ros_publisher(self):
         self.get_logger().info('Initializing ROS publishers...')
+        self._mapping_control_lock = threading.Lock()
+        self._bringdown_active = False
+        self._bringdown_generation = 0
+        self._mapping_reservation_until = 0.0
         # A late subscriber must receive the authoritative current phase even
         # before the first task initializes Communicator.
         self._inference_status_lock = threading.Lock()
@@ -548,6 +553,10 @@ class OrchestratorNode(Node):
         self._inference_status_snapshot.inference_phase = InferenceStatus.READY
         self._inference_status_publisher = self.create_publisher(
             InferenceStatus, '/task/inference_status', self.PUB_QOS_SIZE)
+        self._model_control_publisher = self.create_publisher(Bool, '/control/model_active', 1)
+        self._bringdown_ready_publisher = self.create_publisher(Bool, '/control/bringdown_ready', 1)
+        self.create_subscription(Bool, '/control/bringdown_active', self._bringdown_interrupt,
+                                 1, callback_group=self._client_cb_group)
         self._inference_status_timer = self.create_timer(
             0.5, self._republish_inference_phase)
         pub_qos_size = 100
@@ -926,7 +935,9 @@ class OrchestratorNode(Node):
             msg.error = error
             with self._inference_status_lock:
                 self._inference_status_snapshot = msg
+                self._mapping_reservation_until = 0.0
                 self._inference_status_publisher.publish(msg)
+                self._publish_model_control(phase)
             return
         if self.communicator is None:
             return
@@ -939,6 +950,86 @@ class OrchestratorNode(Node):
     def _republish_inference_phase(self) -> None:
         with self._inference_status_lock:
             self._inference_status_publisher.publish(self._inference_status_snapshot)
+            self._publish_model_control(self._inference_status_snapshot.inference_phase)
+
+    def _publish_model_control(self, phase):
+        publisher = getattr(self, '_model_control_publisher', None)
+        if publisher is not None:
+            publisher.publish(Bool(data=(time.monotonic() < getattr(
+                self, '_mapping_reservation_until', 0.0) or phase in (
+                InferenceStatus.LOADING, InferenceStatus.SYNCING, InferenceStatus.INFERENCING))))
+
+    def _run_model_start(self, client, command, **kwargs):
+        """Turn off mapping Activate toggles and wait for their publishers to release."""
+        if getattr(self, '_model_control_publisher', None) is None:
+            return client.inference_command(command, **kwargs)
+        with self._mapping_control_lock:
+            if self._bringdown_active:
+                raise RuntimeError('Bringdown is active; inference cannot start')
+            self._mapping_reservation_until = float('inf')
+            self._model_control_publisher.publish(Bool(data=True))
+            deadline = time.monotonic() + 3.0
+            topics = ('/cmd_vel', '/leader/joystick_controller_left/joint_trajectory',
+                      '/leader/joystick_controller_right/joint_trajectory',
+                      '/control/mapping_active/mobile', '/control/mapping_active/head',
+                      '/control/mapping_active/lift', '/control/mapping_active/arm_l',
+                      '/control/mapping_active/arm_r',
+                      '/leader/joint_trajectory_command_broadcaster_left/joint_trajectory',
+                      '/leader/joint_trajectory_command_broadcaster_right/joint_trajectory')
+            while any(p.node_name.startswith('rosbridge') for topic in topics
+                      for p in self.get_publishers_info_by_topic(topic)):
+                if self._bringdown_active or time.monotonic() >= deadline:
+                    self._mapping_reservation_until = 0.0
+                    raise RuntimeError('Mapping UI has not released control; inference start cancelled')
+                time.sleep(.05)
+            if self._bringdown_active:
+                self._mapping_reservation_until = 0.0
+                raise RuntimeError('Bringdown interrupted inference start')
+            try:
+                result = client.inference_command(command, **kwargs)
+                if result.success:
+                    self._mapping_model_started = True
+                return result
+            finally:
+                # Keep UI inactive until the caller publishes START/RESUME's
+                # resulting phase; errors without a phase update expire shortly.
+                self._mapping_reservation_until = time.monotonic() + 1.0
+
+    def _bringdown_interrupt(self, msg):
+        active = bool(msg.data)
+        if not active:
+            self._bringdown_active = False
+            self._bringdown_generation = getattr(self, '_bringdown_generation', 0) + 1
+            self._bringdown_ready_publisher.publish(Bool(data=False))
+            return
+        if self._bringdown_active:
+            return
+        self._bringdown_active = True
+        self._bringdown_generation = getattr(self, '_bringdown_generation', 0) + 1
+        generation = self._bringdown_generation
+        self._bringdown_ready_publisher.publish(Bool(data=False))
+
+        def pause():
+            try:
+                with self._mapping_control_lock:
+                    if not self._bringdown_active or self._bringdown_generation != generation:
+                        return
+                    with self._state_lock:
+                        client = self.container_service_client
+                    phase = self._inference_status_snapshot.inference_phase
+                    if client is not None and (getattr(self, '_mapping_model_started', False) or
+                                              phase in (InferenceStatus.INFERENCING, InferenceStatus.SYNCING)):
+                        result = self._pause_inference_client(client)
+                        if not result.success:
+                            raise RuntimeError(result.message or 'Model pause failed')
+                    self._mapping_model_started = False
+                    self._mapping_reservation_until = 0.0
+                    self._publish_inference_phase(InferenceStatus.PAUSED)
+                    if self._bringdown_active and self._bringdown_generation == generation:
+                        self._bringdown_ready_publisher.publish(Bool(data=True))
+            except Exception as exc:
+                self.get_logger().error(f'Bringdown could not pause inference: {exc}')
+        threading.Thread(target=pause, daemon=True).start()
 
     def _begin_initial_pose_sync_status(
         self,
@@ -1036,6 +1127,7 @@ class OrchestratorNode(Node):
                 self._mark_initial_pose_sync_hold_failed(client, str(exc))
             raise
         if result.success:
+            self._mapping_model_started = False
             self._clear_initial_pose_sync_hold_pending(client)
         elif sync_was_active:
             self._mark_initial_pose_sync_hold_failed(
@@ -1611,7 +1703,7 @@ class OrchestratorNode(Node):
                         )
                         self._teardown_inference_client()
                     else:
-                        resume_result = existing_client.inference_command(
+                        resume_result = self._run_model_start(existing_client,
                             ContainerServiceClient.CMD_RESUME,
                             task_instruction=task_instruction,
                             publish_to_robot=publish_to_robot,
@@ -1846,7 +1938,7 @@ class OrchestratorNode(Node):
 
                                 start_result = None
                                 if not load_only:
-                                    start_result = client.inference_command(
+                                    start_result = self._run_model_start(client,
                                         ContainerServiceClient.CMD_START,
                                         publish_to_robot=publish_to_robot,
                                     )
@@ -2211,7 +2303,7 @@ class OrchestratorNode(Node):
                                 else ''
                             )
                             resume_sync, resume_sync_duration = self._initial_pose_sync_from_task_info(request.task_info)
-                            result = client.inference_command(
+                            result = self._run_model_start(client,
                                 ContainerServiceClient.CMD_RESUME,
                                 initial_pose_sync=resume_sync,
                                 initial_pose_sync_duration_s=resume_sync_duration,

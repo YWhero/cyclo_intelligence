@@ -46,6 +46,37 @@ rail footer. Neither feature imports the other feature's implementation.
 | `components/workspace/MapWorkspaceView.js` | Small renderer consuming grouped presentation models |
 | `hooks/` | ROS scene, map/mission snapshots, localization, BT lease, stop and workspace-exit coordination |
 | `components/` | Shared map chrome, dialogs, stage rail/header, primitives, and mobile teleop |
+
+### SW mapping teleop
+
+SW uses the follower's existing `/cmd_vel`,
+`/leader/joystick_controller_left/joint_trajectory` (head), and
+`/leader/joystick_controller_right/joint_trajectory` (lift) inputs directly.
+The latter two names are follower controller remaps; no leader process is required.
+Head and lift support SG2 and SH5, using the SH5-compatible pitch upper limit.
+
+Priority is **bringdown > inference > mapping UI**. Model start/resume publishes
+`/control/model_active` and waits for UI command/Activate publishers to release.
+Bringdown publishes `/control/bringdown_active`, waits for orchestrator's
+`/control/bringdown_ready` after model PAUSE succeeds, then parks. A failed PAUSE
+does not permit parking. Each UI panel turns Activate off and stops repeating
+commands on either interrupt. Returning to idle never reactivates a panel;
+the operator must click Activate again. This uses the existing publishers and
+activation controls, without introducing a command relay or remapping controllers.
+
+The sidebar displays one teleop panel selected by a 2×2 Mobile / Head / Lift / Arm
+button group. Head and lift Max Up/Down send one position-only linear trajectory
+from measured feedback to the safe travel limit, rather than repeated jog steps.
+The UI has no Stop buttons. Manual Deactivate and mode selection are disabled
+while moving; arrival unlocks them. Blur, loss of feedback, model preemption and
+bringdown still stop the current UI movement.
+
+SH5 Arm Pose 1/2/3 use saved preset IDs 2/1/4 (home / ready / pedal) from the
+2026-11-09 backup, recorded in `missionCanvas/lib/armPresets.json`. Only the two
+arms move; hands are unchanged. Both arms share the same trajectory duration,
+at least the saved preset duration and extended for larger measured displacements.
+Mobile Q/E controls left/right lateral velocity using the linear speed setting.
+Head Max moves at 0.2 rad/s and lift Max at 0.08 m/s; their jog steps are unchanged.
 | `lib/` | Session/stage contract, map/mission geometry, BT files, and shared theme |
 | `../../components/navigation/MapViewer.js` | Reusable map renderer used by both canvases |
 

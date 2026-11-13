@@ -17,12 +17,14 @@ const BUTTONS = [
 const INITIAL = { positions: null, reason: "ROS disconnected", active: false, direction: null };
 const angle = (value) => Number.isFinite(value) ? `${value.toFixed(3)} rad` : "—";
 
-export default function HeadTeleopPanel({ disabled = false }) {
+export default function HeadTeleopPanel({ disabled = false, onMovingChange }) {
   const rosbridgeUrl = useSelector((state) => state.ros.rosbridgeUrl);
   const robotType = useSelector((state) => state.tasks?.robotType || "");
-  const supported = /^ffw_sg2(?:_rev1)?$/i.test(robotType);
+  const supported = /^ffw_(?:sg2(?:_rev1)?|sh5(?:_rev1)?)$/i.test(robotType);
   const clientRef = useRef(null);
   const [state, setState] = useState(INITIAL);
+  useEffect(() => { onMovingChange?.(!!state.direction); }, [state.direction, onMovingChange]);
+  useEffect(() => () => onMovingChange?.(false), [onMovingChange]);
 
   useEffect(() => {
     const update = () => {
@@ -54,9 +56,9 @@ export default function HeadTeleopPanel({ disabled = false }) {
     };
   }, [disabled, rosbridgeUrl, supported]);
 
-  const reason = !supported ? "Select SG2 (rev1) to control this head"
+  const reason = !supported ? "Select SG2 or SH5 to control this head"
     : disabled ? "Unavailable while another operation is running" : state.reason;
-  const controlsDisabled = !!reason || !state.active;
+  const controlsDisabled = !!reason || !state.active || !!state.direction?.startsWith("max-");
   const act = (method, direction) => {
     if (method === "start" && controlsDisabled) return;
     clientRef.current?.[method](direction);
@@ -69,7 +71,7 @@ export default function HeadTeleopPanel({ disabled = false }) {
         <span className="text-xs" style={{ color: MISSION_TEXT_MUTED }}>
           {state.active ? "Active" : "Inactive"}
         </span>
-        <ActionButton variant="secondary" active={state.active} disabled={!!reason}
+        <ActionButton variant="secondary" active={state.active} disabled={!!reason || !!state.direction}
           onClick={() => act(state.active ? "deactivate" : "activate")}>
           {state.active ? "Deactivate head" : "Activate head"}
         </ActionButton>
@@ -131,11 +133,20 @@ export default function HeadTeleopPanel({ disabled = false }) {
           </button>
         ))}
       </div>
-      <ActionButton variant="secondary" disabled={controlsDisabled} onClick={() => act("stop")}>Stop head</ActionButton>
+      <div className="grid grid-cols-2 gap-2">
+        {["up", "down"].map((direction) => (
+          <ActionButton key={direction} variant="secondary"
+            active={state.direction === `max-${direction}`}
+            disabled={!!reason || !state.active || !!state.direction}
+            onClick={() => act("moveMax", direction)}>
+            Max {direction === "up" ? "Up" : "Down"}
+          </ActionButton>
+        ))}
+      </div>
       <p className="text-xs m-0" style={{ color: MISSION_TEXT_MUTED }}>
         Hold a direction to move slowly. Release to stop.<br />
         Focus the controls to use I / J / K / L.<br />
-        Pitch −0.232…0.830 · Yaw −0.350…0.350 rad
+        Pitch −0.232…0.695 · Yaw −0.350…0.350 rad
       </p>
     </Panel>
   );

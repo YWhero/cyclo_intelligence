@@ -35,8 +35,17 @@ export class LiftTeleopClient extends JointTeleopClient {
   constructor(ros, now) {
     super(ros, {
       id: "lift", label: "Lift", topic: LIFT_TOPIC, controller: "lift_controller",
+      joints: LIFT_JOINTS, goalTolerance: .002,
       limits: LIFT_LIMITS, directions: LIFT_DIRECTIONS, axisLabels: ["Lift"],
       positions: liftPositions, trajectory: liftTrajectory,
     }, now);
+  }
+
+  moveMax(direction) {
+    if (!this.positions || !["up", "down"].includes(direction)) return false;
+    const target = [direction === "up"
+      ? Math.max(this.positions[0], LIFT_LIMITS[0][1] - LIMIT_MARGIN_METRES)
+      : Math.min(this.positions[0], LIFT_LIMITS[0][0] + LIMIT_MARGIN_METRES)];
+    return this.moveTo(target, Math.max(.3, Math.abs(target[0] - this.positions[0]) / .08), `max-${direction}`);
   }
 }

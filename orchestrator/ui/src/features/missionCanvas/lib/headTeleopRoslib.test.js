@@ -7,7 +7,7 @@ test("real roslib 1.4.1 keeps the Ros receiver with automatic reconnect disabled
   ros.isConnected = true;
   ros.sendEncodedMessage = jest.fn();
   const client = new HeadTeleopClient(ros, () => 0);
-  ros.emit("/joint_states", { name: ["head_joint1", "head_joint2"], position: [0.8, 0] });
+  ros.emit("/joint_states", { name: ["head_joint1", "head_joint2"], position: [0.5, 0] });
   ros.emit(HEAD_TOPIC, { header: { frame_id: "leader_joystick_controller" } });
   client.controllerState = "active";
   client.controllerAt = 0;
@@ -38,7 +38,7 @@ test("expired controller requests and deactivated publishers are released", () =
   now = 1100; client.tick();
   expect(ros.listeners(firstId)).toHaveLength(0);
   const pendingId = client.pendingServiceId;
-  ros.emit("/joint_states", { name: ["head_joint1", "head_joint2"], position: [0.8, 0] });
+  ros.emit("/joint_states", { name: ["head_joint1", "head_joint2"], position: [0.5, 0] });
   ros.emit(HEAD_TOPIC, { header: { frame_id: "leader_joystick_controller" } });
   client.controllerState = "active"; client.controllerAt = now;
   client.activate(); client.start("up"); client.deactivate();
@@ -54,7 +54,7 @@ test("real roslib lift transport releases on competing commands without deferred
   expect(client.activate()).toBe(true); expect(client.start("up")).toBe(true);
   ros.emit(LIFT_TOPIC, { header: {}, joint_names: ["lift_joint"] });
   expect(client.active).toBe(false); expect(client.publisher.isAdvertised).toBe(false);
-  const publishes = ros.sendEncodedMessage.mock.calls.map(([data]) => JSON.parse(data)).filter(m => m.op === "publish");
+  const publishes = ros.sendEncodedMessage.mock.calls.map(([data]) => JSON.parse(data)).filter(m => m.op === "publish" && m.topic === LIFT_TOPIC);
   expect(publishes).toHaveLength(1);
   expect(publishes[0].msg.points[0].positions).toEqual([-0.197]);
   ros.isConnected = false; client.tick();

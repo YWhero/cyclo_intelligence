@@ -112,3 +112,28 @@ test("yields to leader input and requires explicit reactivation after it stops",
   expect(client.active).toBe(false);
   expect(client.publisher.publish).toHaveBeenCalledTimes(1);
 });
+
+ test.each([0, 1])("priority %s deactivates lift until explicitly reactivated", (index) => {
+  ready(); client.activate(); client.start("up");
+  const update = client.prioritySubscriptions[index].subscribe.mock.calls[0][0];
+  update({ data: true });
+  expect(client.active).toBe(false);
+  expect(client.publisher.publish).toHaveBeenCalledTimes(2);
+  expect(client.activate()).toBe(false);
+  update({ data: false });
+  expect(client.active).toBe(false);
+  expect(client.activate()).toBe(true);
+});
+
+test.each(["up", "down"])("Max %s is a single linear move to the safe limit", (direction) => {
+  ready(); client.activate(); expect(client.moveMax(direction)).toBe(true);
+  const message = client.publisher.publish.mock.calls[0][0];
+  expect(message.points).toHaveLength(2);
+  expect(message.points[0].positions).toEqual([-0.2]);
+  expect(message.points[1].positions[0]).toBeCloseTo(direction === "up" ? -0.005 : -0.495);
+  expect(message.points[1].velocities).toBeUndefined();
+  for (let i = 1; i <= 4; i += 1) { time = i * 150; state(); client.tick(); }
+  expect(client.publisher.publish).toHaveBeenCalledTimes(1);
+  time = client.motionExpectedEnd; client.controllerAt = time;
+  state(message.points[1].positions); client.tick(); expect(client.direction).toBeNull();
+});

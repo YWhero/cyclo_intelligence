@@ -34,6 +34,8 @@ const TOPIC_TYPES = {
   '/bt/status': 'std_msgs/msg/String',
   '/bt/active_nodes': 'std_msgs/msg/String',
   '/leader/mission_canvas_mobile/ready': 'std_msgs/msg/Bool',
+  '/control/model_active': 'std_msgs/msg/Bool',
+  '/control/bringdown_active': 'std_msgs/msg/Bool',
 };
 
 const SERVER_GRID_TOPICS = new Set([

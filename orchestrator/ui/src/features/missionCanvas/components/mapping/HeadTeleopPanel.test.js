@@ -20,6 +20,7 @@ beforeEach(() => {
     deactivate: jest.fn(function () { this.active = false; this.direction = null; }),
     start: jest.fn(function (dir) { this.direction = dir; }),
     stop: jest.fn(function () { this.direction = null; }),
+    moveMax: jest.fn(function (dir) { this.direction = `max-${dir}`; }),
   };
   HeadTeleopClient.mockImplementation(() => client);
 });
@@ -60,4 +61,22 @@ test("operation lock and hidden tab deactivate", () => {
   rerender(<HeadTeleopPanel disabled />);
   act(() => jest.advanceTimersByTime(100));
   expect(screen.getByRole("button", { name: "Activate head" })).toBeDisabled();
+});
+
+test("Max is one click, hides Stop, and locks Deactivate until arrival", () => {
+  const moving = jest.fn();
+  render(<HeadTeleopPanel onMovingChange={moving} />);
+  expect(screen.queryByRole("button", { name: "Stop head" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Activate head" }));
+  fireEvent.click(screen.getByRole("button", { name: "Max Up" }));
+  expect(client.moveMax).toHaveBeenCalledTimes(1);
+  expect(client.moveMax).toHaveBeenCalledWith("up");
+  expect(screen.getByRole("button", { name: "Deactivate head" })).toBeDisabled();
+  expect(moving).toHaveBeenLastCalledWith(true);
+  fireEvent.click(screen.getByRole("button", { name: "Deactivate head" }));
+  expect(client.deactivate).not.toHaveBeenCalled();
+  client.direction = null;
+  act(() => jest.advanceTimersByTime(100));
+  expect(screen.getByRole("button", { name: "Deactivate head" })).toBeEnabled();
+  expect(moving).toHaveBeenLastCalledWith(false);
 });
