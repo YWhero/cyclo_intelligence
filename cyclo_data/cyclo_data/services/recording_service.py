@@ -453,7 +453,7 @@ class RecordingService:
             response.success = False
             response.message = 'rosbag_recorder service unavailable'
             return response
-        self._prepare_rosbag_topics(topics)
+        self._prepare_rosbag_topics(topics, force=True)
 
         # When the orchestrator forwards REFRESH_TOPICS from
         # set_robot_type_callback, it carries the freshly-selected
@@ -475,8 +475,8 @@ class RecordingService:
         response.message = f'Topics refreshed ({len(topics)} topics)'
         return response
 
-    def _prepare_rosbag_topics(self, topics: list) -> None:
-        """Forward `prepare` to rosbag_recorder only when the set changes.
+    def _prepare_rosbag_topics(self, topics: list, *, force: bool = False) -> None:
+        """Forward prepare when topics change or an explicit refresh forces it.
 
         rosbag_recorder rebuilds its subscriptions on every prepare
         (service_bag_recorder.cpp:188-192) — that resets the topic
@@ -486,7 +486,7 @@ class RecordingService:
         the same one) skip the round-trip entirely.
         """
         new_set = tuple(sorted(topics))
-        if new_set == self._last_prepared_topics:
+        if not force and new_set == self._last_prepared_topics:
             return
         self._rosbag.prepare_rosbag(topics=topics)
         self._last_prepared_topics = new_set
