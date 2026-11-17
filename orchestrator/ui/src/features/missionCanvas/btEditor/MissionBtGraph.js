@@ -28,6 +28,7 @@ export default function MissionBtGraph({ commands, options, graph, view, history
     handleCanvasDrop,
     handleConnect,
     handleParamChange,
+    handleParamsChange,
     handleNameChange,
   } = commands;
   const { loading } = options;
@@ -71,13 +72,23 @@ export default function MissionBtGraph({ commands, options, graph, view, history
               isValidConnection={(connection) => (
                 isValidBtConnection(connection, nodesRef.current, edgesRef.current)
               )}
-              onNodeClick={(_event, node) => setSelectedNodeId(node.id)}
+              onNodeClick={(event, node) => {
+                setSelectedNodeId(node.id);
+                event.currentTarget?.focus();
+                // Grouped blocks start collapsed. Open them from the group
+                // body too; the existing +/- button still handles collapsing.
+                if (node.data?.nodeType === 'Sequence' && node.data?.collapsed
+                  && edgesRef.current.some((edge) => edge.source === node.id)) {
+                  commands.handleToggleCollapse(node.id);
+                }
+              }}
               onNodeDragStop={captureHistory}
               fitView
               fitViewOptions={{ padding: 0.18 }}
               nodesDraggable
               nodesConnectable
               elementsSelectable
+              multiSelectionKeyCode="Shift"
               deleteKeyCode={null}
               minZoom={0.3}
               maxZoom={2}
@@ -99,7 +110,7 @@ export default function MissionBtGraph({ commands, options, graph, view, history
             nodes={annotatedNodes}
             selectedNodeId={selectedNodeId}
             onParamChange={handleParamChange}
-            onParamsChange={commands.handleParamsChange}
+            onParamsChange={handleParamsChange}
             onNameChange={handleNameChange}
             onClose={() => setSelectedNodeId(null)}
             variant="autonomy-studio"

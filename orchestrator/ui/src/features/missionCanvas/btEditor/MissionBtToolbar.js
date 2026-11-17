@@ -18,6 +18,8 @@ import React from 'react';
 import clsx from "clsx";
 import {
   MdAutoFixHigh,
+  MdContentCopy,
+  MdContentPaste,
   MdDeleteSweep,
   MdDriveFileRenameOutline,
   MdRedo,
@@ -25,12 +27,14 @@ import {
   MdStar,
   MdUndo,
   MdUploadFile,
+  MdWorkspaces,
 } from "react-icons/md";
 
 export default function MissionBtToolbar({ view, history, commands, graph, files, options }) {
   const { selectedNodeId, canClearTree, clearTreeArmed, hydratedPath } = view;
   const { undoHistory, canUndo, redoHistory, canRedo } = history;
-  const { handleAutoLayout, handleClearTree } = commands;
+  const { handleAutoLayout, handleClearTree, copyBlock, pasteBlock, groupBlocks,
+    hasCopiedBlock, canGroup } = commands;
   const { nodes, parseError } = graph;
   const {
     setPendingLoadPath,
@@ -51,12 +55,25 @@ export default function MissionBtToolbar({ view, history, commands, graph, files
     defaultFilePath,
     onSetDefaultXml,
   } = options;
+  const canEdit = !loading && !fileActionsDisabled && !fileAction && !parseError
+    && hydratedPath === filePath;
+  const smallButton = "h-8 w-8 rounded-lg flex items-center justify-center transition-colors bg-[var(--mc-surface-2)] text-[var(--mc-text-muted)] hover:bg-[var(--mc-surface-hover)] disabled:cursor-not-allowed disabled:opacity-50";
   return (<>
       <div
         aria-label="Waypoint Task file actions"
         className="absolute top-3 z-20 flex items-center gap-1 rounded-[10px] border border-[var(--mc-border)] bg-[var(--mc-surface)]/95 p-1 shadow-sm transition-[right]"
         style={{ right: selectedNodeId ? 332 : 12 }}
       >
+          <button type="button" onClick={copyBlock} disabled={!canEdit || !selectedNodeId}
+            title="Copy selected block (Ctrl+C)" aria-label="Copy selected block"
+            className={smallButton}><MdContentCopy size={18} /></button>
+          <button type="button" onClick={pasteBlock} disabled={!canEdit || !hasCopiedBlock}
+            title="Paste block with a new name (Ctrl+V)" aria-label="Paste copied block"
+            className={smallButton}><MdContentPaste size={18} /></button>
+          <button type="button" onClick={groupBlocks} disabled={!canGroup}
+            title="Group adjacent Sequence children (Shift-click to select; click group to rename or expand)"
+            aria-label="Group selected blocks" className={smallButton}>
+            <MdWorkspaces size={18} /></button>
           <button
             type="button"
             onClick={undoHistory}

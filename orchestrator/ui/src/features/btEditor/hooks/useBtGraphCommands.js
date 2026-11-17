@@ -142,7 +142,8 @@ export default function useBtGraphCommands({ graph, nodeCatalog, captureHistory,
           ? { ...n, data: { ...n.data, collapsed: nextCollapsed } }
           : n
       );
-      return layoutVisibleOnly(flipped, edgesRef.current);
+      return layoutVisibleOnly(flipped, edgesRef.current,
+        { anchorNodeId: nodeId, preserveOrder: true });
     });
   }, [nodesRef, captureHistory, setNodeDataMap, setNodes, edgesRef]);
 
