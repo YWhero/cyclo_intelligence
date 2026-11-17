@@ -34,7 +34,7 @@ from interfaces.srv import SendCommand
 from shared.robot_configs.schema import BT_SUPPORTED_ROBOT_TYPES
 from shared.robot_configs.schema import is_bt_supported
 from std_msgs.msg import String
-from std_srvs.srv import SetBool
+from std_srvs.srv import SetBool, Trigger
 
 from orchestrator.bt.execution.node_pause import ExecutionPause, serialized, nonblocking_tick
 from orchestrator.bt.blackboard import Blackboard  # noqa: I100
@@ -167,6 +167,9 @@ class BehaviorTreeNode(ExecutionPause, Node):
         self.load_and_run_srv = self.create_service(
             LoadAndRunTree, '/bt/load_and_run', self._load_and_run_callback
         )
+
+        self.arm_gate_distance_srv = self.create_service(
+            Trigger, '/bt/arm_state_gate_distances', self._arm_gate_distance_callback)
 
         # Service: return the catalog of available BT node types. The UI
         # palette + param panel consume this. Validation runs once at startup
@@ -434,6 +437,16 @@ class BehaviorTreeNode(ExecutionPause, Node):
             response.success = False
             response.message = f'Failed to build catalog: {e}'
             self.get_logger().error(response.message)
+        return response
+
+    def _arm_gate_distance_callback(self, request, response):
+        from .actions.arm_state_gate import capture_gate_distances
+        try:
+            response.message = json.dumps(capture_gate_distances(self))
+            response.success = True
+        except Exception as exc:
+            response.success = False
+            response.message = str(exc)
         return response
 
     def _publish_status(self):

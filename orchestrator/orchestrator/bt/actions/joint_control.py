@@ -30,6 +30,7 @@ The node supports two XML styles:
   so no FFW topic or joint-name defaults live in this action anymore.
 """
 
+import math
 import threading
 import time
 from typing import Optional
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
 
 JOINT_STATE_TYPE = 'sensor_msgs/msg/JointState'
 JOINT_TRAJECTORY_TYPE = 'trajectory_msgs/msg/JointTrajectory'
+HAND_POSITION_THRESHOLD_RAD = 10.0
 
 
 def _as_bool(value) -> bool:
@@ -139,11 +141,13 @@ class JointControl(JointPause, BaseAction):
         else:
             enable_head = _as_bool(params.get('enable_head', False))
             enable_arms = _as_bool(params.get('enable_arms', False))
+            enable_hands = _as_bool(params.get('enable_hands', False))
             enable_lift = _as_bool(params.get('enable_lift', False))
 
             kwargs.update({
                 'enable_head': enable_head,
                 'enable_arms': enable_arms,
+                'enable_hands': enable_hands,
                 'enable_lift': enable_lift,
             })
 
@@ -152,12 +156,11 @@ class JointControl(JointPause, BaseAction):
                     'head_positions', [0.0, 0.0],
                 )
             if enable_arms:
-                default_positions = [0.0] * 8
                 kwargs['left_positions'] = params.get(
-                    'left_positions', default_positions,
+                    'left_positions', None,
                 )
                 kwargs['right_positions'] = params.get(
-                    'right_positions', default_positions,
+                    'right_positions', None,
                 )
                 # Optional per-joint selection (BT Manager joint chips):
                 # when present, the trajectory commands only these joints
@@ -172,6 +175,9 @@ class JointControl(JointPause, BaseAction):
                     kwargs['right_joint_names'] = _parse_groups(
                         right_joint_names,
                     )
+            if enable_hands:
+                kwargs['left_hand_positions'] = params.get('left_hand_positions')
+                kwargs['right_hand_positions'] = params.get('right_hand_positions')
             if enable_lift:
                 kwargs['lift_position'] = params.get('lift_position', 0.0)
 
@@ -191,7 +197,7 @@ class JointControl(JointPause, BaseAction):
         node: 'Node',
         groups: str = '',
         positions: str = '',
-        enable_head: bool = True,
+        enable_head: bool = False,
         head_positions='0.0, 0.0',
         head_joint_names: Optional[list[str]] = None,
         enable_arms: bool = False,
@@ -201,6 +207,9 @@ class JointControl(JointPause, BaseAction):
         left_positions: Optional[list[float]] = None,
         right_joint_names: Optional[list[str]] = None,
         right_positions: Optional[list[float]] = None,
+        enable_hands: bool = False,
+        left_hand_positions: Optional[list[float]] = None,
+        right_hand_positions: Optional[list[float]] = None,
         enable_lift: bool = False,
         lift_position: float = 0.0,
         lift_joint_name: Optional[str] = None,
@@ -208,9 +217,11 @@ class JointControl(JointPause, BaseAction):
         position_threshold: float = POSITION_THRESHOLD_RAD,  # noqa: F405
         topic_config: Optional[dict] = None,
     ):
+        if enable_hands and (not _has_value(left_hand_positions) or not _has_value(right_hand_positions)):
+            raise ValueError('JointControl: both hand positions are required when enable_hands is true')
         super().__init__(node, name='JointControl')
 
-        self.position_threshold = position_threshold
+        self.position_threshold = float(position_threshold)
         self.topic_config = topic_config or {}
         self._missing_joint_names = set()
 
@@ -237,6 +248,9 @@ class JointControl(JointPause, BaseAction):
                 right_positions=right_positions,
                 left_joint_names=left_joint_names,
                 right_joint_names=right_joint_names,
+                enable_hands=enable_hands,
+                left_hand_positions=left_hand_positions,
+                right_hand_positions=right_hand_positions,
                 enable_lift=enable_lift,
                 lift_position=lift_position,
                 lift_joint_name=lift_joint_name,
@@ -246,7 +260,7 @@ class JointControl(JointPause, BaseAction):
         if not self._channels:
             raise ValueError(
                 'JointControl: set groups or enable at least one legacy '
-                'group (enable_head, enable_arms, enable_lift).'
+                'group (enable_head, enable_arms, enable_hands, enable_lift).'
             )
 
         if duration is not None:
@@ -261,6 +275,10 @@ class JointControl(JointPause, BaseAction):
             for ch in self._channels
         )
 
+        if (not math.isfinite(self.duration) or self.duration <= 0
+                or not math.isfinite(self.position_threshold) or self.position_threshold <= 0
+                or any(not math.isfinite(v) for ch in self._channels for v in ch['positions'])):
+            raise ValueError('JointControl targets, duration and tolerance must be finite and valid')
         self._joint_state_topics = self._configured_joint_state_topics()
         self._joint_states = self._empty_joint_states()
         self._joint_received = {}
@@ -268,23 +286,6 @@ class JointControl(JointPause, BaseAction):
         self._joint_velocities = {}
         self.joint_state_subscriptions = []
         self._feedback_group = ReentrantCallbackGroup()
-        for topic in self._joint_state_topics:
-            sub = self.node.create_subscription(
-                JointState,
-                topic,
-                lambda msg, topic_name=topic: self._joint_state_callback(
-                    topic_name, msg
-                ),
-                qos_profile,
-                callback_group=self._feedback_group,
-            )
-            self.joint_state_subscriptions.append(sub)
-
-        if not self.joint_state_subscriptions:
-            self.log_warn(
-                'JointControl: no JointState feedback topics configured; '
-                'target convergence cannot be verified.'
-            )
 
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -292,7 +293,31 @@ class JointControl(JointPause, BaseAction):
         self._motion_lock = threading.RLock()
         self._thread = None
         self._result = None
+        self._failure_reason = ''
         self._control_rate = CONTROL_RATE_HZ  # noqa: F405
+
+    def _start_io(self):
+        if self.joint_state_subscriptions:
+            return
+        for channel in self._channels:
+            if channel['pub'] is None:
+                channel['pub'] = self.node.create_publisher(
+                    JointTrajectory, channel['topic'], channel['qos_profile'])
+        for topic in self._joint_state_topics:
+            self.joint_state_subscriptions.append(self.node.create_subscription(
+                JointState, topic,
+                lambda msg, topic_name=topic: self._joint_state_callback(topic_name, msg),
+                QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
+                callback_group=self._feedback_group))
+
+    def _close_io(self):
+        for subscription in self.joint_state_subscriptions:
+            self.node.destroy_subscription(subscription)
+        self.joint_state_subscriptions.clear()
+        for channel in self._channels:
+            if channel['pub'] is not None:
+                self.node.destroy_publisher(channel['pub'])
+                channel['pub'] = None
 
     # -- Construction helpers ------------------------------------------------
 
@@ -332,6 +357,9 @@ class JointControl(JointPause, BaseAction):
         right_positions,
         left_joint_names,
         right_joint_names,
+        enable_hands,
+        left_hand_positions,
+        right_hand_positions,
         enable_lift,
         lift_position,
         lift_joint_name,
@@ -361,6 +389,19 @@ class JointControl(JointPause, BaseAction):
                 default_positions=[0.0] * 8,
                 qos_profile=qos_profile,
             ))
+
+        if enable_hands:
+            for group, positions in (
+                ('hand_left', left_hand_positions),
+                ('hand_right', right_hand_positions),
+            ):
+                self._channels.append(self._make_channel(
+                    group=group,
+                    joint_names=None,
+                    positions=positions,
+                    default_positions=None,
+                    qos_profile=qos_profile,
+                ))
 
         if enable_lift:
             lift_joints = [lift_joint_name] if lift_joint_name else None
@@ -417,14 +458,33 @@ class JointControl(JointPause, BaseAction):
                 f'expected {JOINT_TRAJECTORY_TYPE}'
             )
 
-        resolved_joint_names = list(
-            joint_names
-            or self.topic_config.get('joint_order', {}).get(group_key, [])
-        )
+        configured_joint_names = self.topic_config.get('joint_order', {}).get(group_key, [])
+        resolved_joint_names = list(joint_names or configured_joint_names)
         if not resolved_joint_names:
             raise ValueError(
                 f"JointControl: no joint names configured for '{group_key}'"
             )
+        if joint_names and configured_joint_names:
+            unsupported = set(resolved_joint_names) - set(configured_joint_names)
+            side = 'l' if group == 'arm_left' else 'r' if group == 'arm_right' else None
+            legacy_gripper = f'gripper_{side}_joint1' if side else None
+            if (legacy_gripper and unsupported == {legacy_gripper}
+                    and len(resolved_joint_names) == len(configured_joint_names) + 1
+                    and set(resolved_joint_names) == set(configured_joint_names) | {legacy_gripper}):
+                gripper_index = resolved_joint_names.index(legacy_gripper)
+                if _has_value(positions):
+                    old_positions = _coerce_positions(positions) or []
+                    if len(old_positions) == len(resolved_joint_names):
+                        positions = [value for index, value in enumerate(old_positions)
+                                     if index != gripper_index]
+                resolved_joint_names.pop(gripper_index)
+                self.log_warn(f'JointControl: ignored legacy {legacy_gripper} in {group}')
+                unsupported = set()
+            if unsupported:
+                raise ValueError(
+                    f"JointControl: group '{group}' has joints outside its controller: "
+                    + ', '.join(sorted(unsupported))
+                )
 
         if _has_value(positions):
             target_positions = _coerce_positions(positions) or []
@@ -443,11 +503,6 @@ class JointControl(JointPause, BaseAction):
                 f'{len(target_positions)} target positions'
             )
 
-        pub = self.node.create_publisher(
-            JointTrajectory,
-            topic,
-            qos_profile,
-        )
         return {
             'group': (
                 group_key[len('leader_'):]
@@ -456,7 +511,8 @@ class JointControl(JointPause, BaseAction):
             ),
             'group_key': group_key,
             'topic': topic,
-            'pub': pub,
+            'pub': None,
+            'qos_profile': qos_profile,
             'joint_names': resolved_joint_names,
             'positions': target_positions,
         }
@@ -519,6 +575,7 @@ class JointControl(JointPause, BaseAction):
         return result
 
     def _channel_reached(self, channel, name_to_position) -> bool:
+        threshold = self._position_threshold_for(channel)
         for jname, target in zip(channel['joint_names'], channel['positions']):
             if jname not in name_to_position:
                 if jname not in self._missing_joint_names:
@@ -528,9 +585,40 @@ class JointControl(JointPause, BaseAction):
                         'JointState feedback topics'
                     )
                 return False
-            if abs(name_to_position[jname] - target) > self.position_threshold:
+            if (not math.isfinite(name_to_position[jname])
+                    or abs(name_to_position[jname] - target) > threshold):
                 return False
         return True
+
+    def _position_threshold_for(self, channel) -> float:
+        if channel['group'] in ('hand_left', 'hand_right'):
+            return max(self.position_threshold, HAND_POSITION_THRESHOLD_RAD)
+        return self.position_threshold
+
+    def _timeout_detail(self, groups: str) -> str:
+        positions = self._name_to_position()
+        if not positions:
+            return f'JointControl timeout: no JointState feedback [{groups}]'
+        missing = []
+        outside = []
+        for channel in self._channels:
+            threshold = self._position_threshold_for(channel)
+            for name, target in zip(channel['joint_names'], channel['positions']):
+                if name not in positions:
+                    missing.append(name)
+                else:
+                    delta = abs(positions[name] - target)
+                    if delta > threshold:
+                        outside.append((delta, name, threshold))
+        details = []
+        if missing:
+            details.append('missing feedback: ' + ', '.join(missing[:5]))
+        if outside:
+            details.append('outside tolerance: ' + ', '.join(
+                f'{name} {delta:.3f} rad (limit {threshold:.3f})'
+                for delta, name, threshold in sorted(outside, reverse=True)[:5]
+            ))
+        return f'JointControl timeout [{groups}]: ' + ('; '.join(details) or 'target not reached')
 
     def _control_loop(self):
         rate_sleep = RATE_SLEEP_SEC  # noqa: F405
@@ -543,6 +631,11 @@ class JointControl(JointPause, BaseAction):
         self.log_info(f'JointControl trajectory published [{groups}]')
 
         timeout_count = 0
+        # Hand feedback is imprecise; keep the trajectory active for its
+        # requested duration even when the wide hand tolerance is met early.
+        hand_wait_ticks = int(self.duration / rate_sleep) if any(
+            ch['group'] in ('hand_left', 'hand_right') for ch in self._channels
+        ) else 0
         while (
             not self._stop_event.is_set()
             and timeout_count < self._timeout_ticks
@@ -556,7 +649,7 @@ class JointControl(JointPause, BaseAction):
                 continue
 
             name_to_position = self._name_to_position()
-            if all(
+            if timeout_count >= hand_wait_ticks and all(
                 self._channel_reached(ch, name_to_position)
                 for ch in self._channels
             ):
@@ -580,12 +673,14 @@ class JointControl(JointPause, BaseAction):
 
     def tick(self) -> NodeStatus:
         if self._thread is None:
+            self._start_io()
             self._joint_states = self._empty_joint_states()
             self._missing_joint_names = set()
             self._stop_event.clear()
             self._paused.clear()
             with self._lock:
                 self._result = None
+                self._failure_reason = ''
             self._thread = threading.Thread(
                 target=self._control_loop, daemon=True,
             )
@@ -598,6 +693,8 @@ class JointControl(JointPause, BaseAction):
             result = self._result
         if result is None:
             return NodeStatus.RUNNING
+        self._thread.join(timeout=THREAD_JOIN_TIMEOUT_SEC)
+        self._close_io()
         return NodeStatus.SUCCESS if result else NodeStatus.FAILURE
 
     def reset(self):
@@ -617,5 +714,6 @@ class JointControl(JointPause, BaseAction):
         with self._lock:
             self._result = None
         self._joint_states = self._empty_joint_states()
+        self._close_io()
         if hold_error is not None:
             raise RuntimeError(str(hold_error))

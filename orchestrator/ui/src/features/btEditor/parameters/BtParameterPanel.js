@@ -23,6 +23,10 @@ import { DEFAULT_PATHS } from '../../../constants/paths';
 import { isFieldDisabled, HELP_TEXT } from './parameterPolicy';
 import useBtParameterDraft from './useBtParameterDraft';
 import BtParameterInput from './BtParameterInput';
+import JointControlPoseCapture from './JointControlPoseCapture';
+import ArmTrajectoryRecorder from './ArmTrajectoryRecorder';
+import ArmPoseSequenceEditor from './ArmPoseSequenceEditor';
+import ArmStateGateFields from './ArmStateGateFields';
 import ReturnWaypointFields from './ReturnWaypointFields';
 
 export default function BtParameterPanel({ nodes, selectedNodeId, onParamChange,
@@ -31,7 +35,7 @@ export default function BtParameterPanel({ nodes, selectedNodeId, onParamChange,
     paramEntries, nameAtFocusRef, suppressNextNameBlurRef, showPolicyBrowser,
     setShowPolicyBrowser, policyBrowserPath, commitName, handleChange,
     handlePolicyFolderSelect, commitTargetJointSelection } = useBtParameterDraft({
-      nodes, selectedNodeId, onParamChange, onNameChange });
+      nodes, selectedNodeId, onParamChange, onNameChange, robotType });
   if (!selectedNode) return null;
   // The --mc-* tokens are scoped to .autonomy-studio-page; outside it (BT
   // Manager) the vars are undefined, so the panel chrome needs opaque
@@ -86,13 +90,26 @@ export default function BtParameterPanel({ nodes, selectedNodeId, onParamChange,
             else Object.entries(patch).forEach(([key, value]) => onParamChange(selectedNodeId, key, value));
           }} />
       )}
+      {/* SH5 tools subscribe only while their selected block is open. */}
+      {/^ffw_sh5(?:_rev1)?$/i.test(robotType) && nodeType === 'JointControl' && (
+        <JointControlPoseCapture key={selectedNodeId} robotType={robotType} nodeLabel={label} onApplyParams={handleChange} />
+      )}
+      {/^ffw_sh5(?:_rev1)?$/i.test(robotType) && nodeType === 'ArmTrajectoryReplay' && (
+        <div key={selectedNodeId} className="overflow-y-auto">
+          <ArmTrajectoryRecorder recording={localParams.recording} nodeLabel={label} onApplyParams={handleChange} />
+          <ArmPoseSequenceEditor poseSequence={localParams.pose_sequence} onApplyParams={handleChange} />
+        </div>
+      )}
       {/* Params */}
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
         {nodeType === 'ReturnToWaypoint' && <ReturnWaypointFields key={selectedNodeId} params={localParams} onChange={handleChange} />}
-        {paramEntries.length === 0 ? (
+        {nodeType === 'ArmStateGate' ? (
+          <ArmStateGateFields key={selectedNodeId} params={localParams} onChange={handleChange}
+            robotType={robotType} commitTargetJointSelection={commitTargetJointSelection} />
+        ) : paramEntries.length === 0 ? (
           <p className="text-sm text-[var(--mc-text-subtle)]">No parameters</p>
         ) : (
-          paramEntries.filter(([key]) => nodeType !== 'ReturnToWaypoint' || !['map_name', 'mission_name', 'waypoint', 'odom_topic'].includes(key)).map(([key, value]) => {
+          paramEntries.filter(([key]) => (nodeType !== 'ReturnToWaypoint' || !['map_name', 'mission_name', 'waypoint', 'odom_topic'].includes(key)) && (nodeType !== 'ArmTrajectoryReplay' || !['recording', 'pose_sequence'].includes(key))).map(([key, value]) => {
             const disabled = isFieldDisabled(nodeType, key, localParams);
             const help = HELP_TEXT[key];
             return (

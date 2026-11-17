@@ -1,3 +1,4 @@
+import { ARM_STATE_GATE_PORTS } from '../features/btEditor/parameters/armStateGateConfig';
 // Copyright 2026 ROBOTIS CO., LTD.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,7 +15,7 @@
 //
 // Author: Seongwoo Kim
 
-export const FALLBACK_SCHEMA_VERSION = '1.0';
+export const FALLBACK_SCHEMA_VERSION = '1.7';
 
 export const FALLBACK_CATALOG = [
   {
@@ -34,6 +35,20 @@ export const FALLBACK_CATALOG = [
     category: 'action',
     ports: [
       { name: 'angle_deg', type: 'number', default: '90.0' },
+    ],
+  },
+  {
+    tag: 'BaseMove',
+    category: 'action',
+    ports: [
+      { name: 'direction', type: 'string', default: 'W' },
+      { name: 'distance_m', type: 'number', default: '0.2' },
+      { name: 'angle_deg', type: 'number', default: '30.0' },
+      { name: 'speed_mps', type: 'number', default: '0.15' },
+      { name: 'angular_speed_rps', type: 'number', default: '0.35' },
+      { name: 'timeout_s', type: 'number', default: '20.0' },
+      { name: 'odom_topic', type: 'string', default: '/odom' },
+      { name: 'cmd_vel_topic', type: 'string', default: '/cmd_vel' },
     ],
   },
   {
@@ -67,9 +82,20 @@ export const FALLBACK_CATALOG = [
         type: 'string',
         default: '0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0',
       },
+      { name: 'enable_hands', type: 'bool', default: 'false' },
+      { name: 'left_hand_positions', type: 'string', default: '' },
+      { name: 'right_hand_positions', type: 'string', default: '' },
       { name: 'enable_lift', type: 'bool', default: 'false' },
       { name: 'lift_position', type: 'number', default: '0.0' },
       { name: 'duration', type: 'number', default: '2.0' },
+    ],
+  },
+  {
+    tag: 'ArmTrajectoryReplay', category: 'action', ports: [
+      { name: 'recording', type: 'string', default: '' },
+      { name: 'pose_sequence', type: 'string', default: '' },
+      { name: 'pose_speed_rad_s', type: 'number', default: '0.25' },
+      { name: 'start_tolerance_rad', type: 'number', default: '0.15' },
     ],
   },
   {
@@ -97,6 +123,7 @@ export const FALLBACK_CATALOG = [
       { name: 'gripper_open_value', type: 'number', default: '0.0' },
       { name: 'gripper_threshold', type: 'number', default: '0.05' },
       { name: 'timeout_sec', type: 'number', default: '0.0' },
+      ...ARM_STATE_GATE_PORTS,
     ],
   },
   {

@@ -22,7 +22,7 @@ import { TARGET_POSITION_PARAM, csvParts } from './jointParams';
 
 // Preserve typing buffers when the parent graph re-renders, but emit edits
 // immediately so Save includes the currently focused field.
-export default function useBtParameterDraft({ nodes, selectedNodeId, onParamChange, onNameChange }) {
+export default function useBtParameterDraft({ nodes, selectedNodeId, onParamChange, onNameChange, robotType = '' }) {
   const selectedNode = nodes.find((n) => n.id === selectedNodeId);
 
   // Local param state — isolates keystrokes from parent re-renders (preserves cursor)
@@ -43,16 +43,28 @@ export default function useBtParameterDraft({ nodes, selectedNodeId, onParamChan
   // Reset local state only when switching to a different node
   useEffect(() => {
     if (selectedNode) {
-      setLocalParams(normalizeSendCommandParams(
-        selectedNode.data.params || {},
-        selectedNode.data.nodeType,
-      ));
+      const original = selectedNode.data.params || {};
+      const normalized = normalizeSendCommandParams(original, selectedNode.data.nodeType, robotType);
+      setLocalParams(normalized);
+      if (selectedNode.data.nodeType === 'JointControl' && String(robotType).toLowerCase().includes('sh5')) {
+        for (const side of ['left', 'right']) {
+          const namesKey = `${side}_joint_names`;
+          const positionsKey = `${side}_positions`;
+          if ((namesKey in original && normalized[namesKey] !== original[namesKey])
+              || (positionsKey in original && normalized[positionsKey] !== original[positionsKey])) {
+            onParamChange?.(selectedNodeId, namesKey, normalized[namesKey]);
+            if (positionsKey in normalized) {
+              onParamChange?.(selectedNodeId, positionsKey, normalized[positionsKey]);
+            }
+          }
+        }
+      }
       setLocalName(selectedNode.data.label || '');
     }
     setShowPolicyBrowser(false);
     // Keep mid-edit cursor position stable; reset only when the selection changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedNodeId]); // intentionally excludes selectedNode to avoid resetting mid-edit
+  }, [selectedNodeId, robotType]); // intentionally excludes selectedNode to avoid resetting mid-edit
 
 
   const { label, nodeType } = selectedNode?.data || {};

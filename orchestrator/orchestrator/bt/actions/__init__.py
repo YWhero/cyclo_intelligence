@@ -22,7 +22,9 @@ from orchestrator.bt.actions.base_action import BaseAction
 
 __all__ = [
     'ArmStateGate',
+    'ArmTrajectoryReplay',
     'BaseAction',
+    'BaseMove',
     'JointControl',
     'Rotate',
     'SendCommand',
@@ -36,9 +38,15 @@ def __getattr__(name):
     if name == 'JointControl':
         from orchestrator.bt.actions.joint_control import JointControl
         return JointControl
+    if name == 'ArmTrajectoryReplay':
+        from orchestrator.bt.actions.arm_trajectory_replay import ArmTrajectoryReplay
+        return ArmTrajectoryReplay
     if name == 'Rotate':
         from orchestrator.bt.actions.rotate import Rotate
         return Rotate
+    if name == 'BaseMove':
+        from orchestrator.bt.actions.base_move import BaseMove
+        return BaseMove
     if name in ('SendCommand', 'SendCommandAction'):
         from orchestrator.bt.actions.send_command import SendCommand
         return SendCommand

@@ -20,6 +20,7 @@ import ROSLIB from 'roslib';
 import rosConnectionManager from '../utils/rosConnectionManager';
 
 const TOPIC_TYPES = {
+  '/arm_hand/joint_states': 'sensor_msgs/msg/JointState',
   '/map': 'nav_msgs/msg/OccupancyGrid',
   '/global_costmap/costmap': 'nav_msgs/msg/OccupancyGrid',
   '/local_costmap/costmap': 'nav_msgs/msg/OccupancyGrid',

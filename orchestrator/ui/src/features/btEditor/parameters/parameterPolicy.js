@@ -25,11 +25,19 @@ export const NUMBER_PARAMS = new Set([
   'chunk_align_window_s', 'max_iterations', 'joint_threshold',
   'gripper_closed_value', 'gripper_open_value', 'gripper_threshold',
   'timeout_sec',
+  'height_min_m', 'work_height_max_m', 'hold_sec', 'feedback_timeout_sec',
+  'hand_threshold', 'start_delay_sec',
+  'distance_target_m', 'distance_tolerance_m',
+  'distance_m', 'speed_mps', 'angular_speed_rps', 'timeout_s',
+  'pose_speed_rad_s',
 ]);
 
 // Per-param helper text shown beneath the input. Keep these short — they
 // render directly under the field as a small gray hint.
 export const HELP_TEXT = {
+  direction: 'Mapping keys: W forward, S back, Q left, E right, A turn left, D turn right.',
+  distance_m: 'Distance in metres for W/S/Q/E (0.01–2.0 m).',
+  angle_deg: 'Rotation angle in degrees (A/D for BaseMove: 1–180°).',
   camera_profile: 'VGA: 672x376 (default). HD720: 1280x720. Requires source resolution at least as large; images are never upscaled. Leave both camera topics empty to select Gazebo native or physical ZED left rectified automatically.',
   image_mode: 'raw: rectify internally. rectified: use an already rectified image topic. Detection always uses rectified pixels.',
   initial_pose_sync: 'Align to the first predicted pose before RESUME. Enabled by default for robot output.',
@@ -45,9 +53,11 @@ export const BOOL_PARAMS = new Set([
   'vla_rail_enabled',
   'enable_head',
   'enable_arms',
+  'enable_hands',
   'enable_lift',
   'detect_left_gripper',
   'detect_right_gripper',
+  'require_work_visit',
 ]);
 
 // Drop unsupported flags when opening nodes saved by earlier Canvas versions.
@@ -69,8 +79,8 @@ export function normalizeSendCommandTarget(target) {
     : 'INFERENCE';
 }
 
-export function normalizeSendCommandParams(params, nodeType) {
-  const next = withJointSelectionDefaults(params, nodeType);
+export function normalizeSendCommandParams(params, nodeType, robotType = '') {
+  const next = withJointSelectionDefaults(params, nodeType, robotType);
   if (nodeType !== 'SendCommand') return next;
 
   const target = normalizeSendCommandTarget(next.target);
@@ -162,6 +172,10 @@ export function isSendCommandFieldDisabled(nodeType, key, params) {
 
 export function isFieldDisabled(nodeType, key, params) {
   return (
+    (nodeType === 'BaseMove' && (
+      (key === 'distance_m' && ['A', 'D'].includes(params.direction)) ||
+      (key === 'angle_deg' && !['A', 'D'].includes(params.direction))
+    )) ||
     isSendCommandFieldDisabled(nodeType, key, params) ||
     isJointControlFieldDisabled(nodeType, key, params) ||
     isArmStateGateFieldDisabled(nodeType, key, params)

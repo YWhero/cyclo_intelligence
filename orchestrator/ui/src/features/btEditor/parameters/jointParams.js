@@ -36,6 +36,9 @@ export const SG2_RIGHT_JOINTS = [
   'gripper_r_joint1',
 ];
 
+const LEFT_ARM_JOINTS = SG2_LEFT_JOINTS.slice(0, 7);
+const RIGHT_ARM_JOINTS = SG2_RIGHT_JOINTS.slice(0, 7);
+
 export const SG2_TARGET_JOINTS = {
   // ArmStateGate observation targets
   left_target_joints: SG2_LEFT_JOINTS,
@@ -62,12 +65,13 @@ export const JOINT_SELECTOR_NODE_TYPES = new Set(['ArmStateGate', 'JointControl'
 // render for them. Synthesize the params with the full joint list — exactly
 // what the engine does when the names are omitted — inserting each one just
 // before its positions field so the selector renders above it.
-export function withJointSelectionDefaults(params, nodeType) {
+export function withJointSelectionDefaults(params, nodeType, robotType = '') {
   if (nodeType !== 'JointControl') return params;
+  const sh5 = String(robotType).toLowerCase().includes('sh5');
   const next = {};
   const insertBefore = {
-    left_positions: ['left_joint_names', SG2_LEFT_JOINTS.join(', ')],
-    right_positions: ['right_joint_names', SG2_RIGHT_JOINTS.join(', ')],
+    left_positions: ['left_joint_names', (sh5 ? LEFT_ARM_JOINTS : SG2_LEFT_JOINTS).join(', ')],
+    right_positions: ['right_joint_names', (sh5 ? RIGHT_ARM_JOINTS : SG2_RIGHT_JOINTS).join(', ')],
   };
   Object.entries(params).forEach(([key, value]) => {
     const missing = insertBefore[key];
@@ -76,6 +80,26 @@ export function withJointSelectionDefaults(params, nodeType) {
     }
     next[key] = value;
   });
+  if (sh5) {
+    for (const side of ['left', 'right']) {
+      const namesKey = `${side}_joint_names`;
+      const positionsKey = `${side}_positions`;
+      if (!(namesKey in next)) continue;
+      const names = csvParts(next[namesKey]);
+      const positions = csvParts(next[positionsKey]);
+      const gripper = `gripper_${side === 'left' ? 'l' : 'r'}_joint1`;
+      const index = names.indexOf(gripper);
+      if (index >= 0) {
+        next[namesKey] = names.filter((name) => name !== gripper).join(', ');
+        if (positions.length === names.length) {
+          next[positionsKey] = positions.filter((_, i) => i !== index).join(', ');
+        }
+      } else if (!(namesKey in params) && positions.length === 8) {
+        // Older blocks omitted joint names and used the SG2 eight-value default.
+        next[positionsKey] = positions.slice(0, 7).join(', ');
+      }
+    }
+  }
   return next;
 }
 
@@ -91,6 +115,11 @@ export function isSg2LikeRobot(robotType) {
 }
 
 export function getTargetJointOptions(robotType, key) {
+  if (key === 'left_joint_names' || key === 'right_joint_names') {
+    if (String(robotType || '').toLowerCase().includes('sh5')) {
+      return key === 'left_joint_names' ? LEFT_ARM_JOINTS : RIGHT_ARM_JOINTS;
+    }
+  }
   if (!isSg2LikeRobot(robotType)) return [];
   return SG2_TARGET_JOINTS[key] || [];
 }
@@ -107,6 +136,9 @@ export function isJointControlFieldDisabled(nodeType, key, params) {
     return !truthy(params.enable_arms);
   }
   if (key === 'lift_position') return !truthy(params.enable_lift);
+  if (key === 'left_hand_positions' || key === 'right_hand_positions') {
+    return !truthy(params.enable_hands);
+  }
   return false;  // enable_*, duration stay editable
 }
 
