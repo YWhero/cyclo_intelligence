@@ -20,16 +20,16 @@ import { cancelNavigateToPoseGoal, sendNavigateThroughPosesGoalsAndWait, sendNav
 import { orientationFromYaw } from "../../../utils/navigationTf";
 import { rosTimestampNow } from "../../../utils/rosTime";
 import { STAGE_COLLECT } from "../lib/stages";
-import { localBtPathForSpot } from "../lib/missionBtFiles";
+import { deliveryTaskXml } from "../lib/deliveryPlan";
 import useNavigateGoalController from "./useNavigateGoalController";
 
 export default function useWorkspaceMissionRunner({
   workspace, runSpots, runMissionBtFiles, callService, running, btNodeIsUp, runRouteView,
-  routeRepeatCount = 1, btStatusRef, btStatusHistoryRef, ensureMissionBtActive, releaseMissionBt, taskDisplayMessage
+  routeRepeatCount = 1, deliveryPlan = null, btStatusRef, btStatusHistoryRef, ensureMissionBtActive, releaseMissionBt, taskDisplayMessage
 }) {
   const { setInteractionMode, setMessage, workspaceStage } = workspace;
   const resolveMissionBtXml = useCallback(
-    (spot) => (spot ? runMissionBtFiles[localBtPathForSpot(spot)] : ""),
+    (spot) => deliveryTaskXml(spot, runMissionBtFiles),
     [runMissionBtFiles],
   );
 
@@ -102,6 +102,6 @@ export default function useWorkspaceMissionRunner({
 
   return {
     sendMissionGoal, navGoalPose, navGoalStatus, navGoalDriving, handleSendNavGoal,
-    invalidateNavGoal, stopMissionBt, missionRunnerFlags, missionRunner,
+    invalidateNavGoal, stopMissionBt, missionRunnerFlags, missionRunner: { ...missionRunner, deliveryPlan },
   };
 }

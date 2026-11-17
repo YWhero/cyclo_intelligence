@@ -130,6 +130,7 @@ export function initialRunnerState(spots = []) {
     currentIndex: -1,
     phase: RunnerPhase.NONE,
     reason: "",
+    failureDetail: "",
     total: spots.length,
     iteration: 1,
     activeIndices: [],
@@ -137,6 +138,7 @@ export function initialRunnerState(spots = []) {
       id: spot.id,
       label: spot.label || spot.id,
       state: WaypointState.PENDING,
+      ...(spot.planVisit ? { planVisit: spot.planVisit, completedUnits: 0 } : {}),
     })),
   };
 }
@@ -170,8 +172,11 @@ export function missionRunnerReducer(state, action) {
         iteration: 1,
         phase: RunnerPhase.NONE,
         reason: "",
+        failureDetail: "",
         activeIndices: [],
-        progress: state.progress.map((entry) => ({ ...entry, state: WaypointState.PENDING })),
+        progress: state.progress.map((entry) => ({ ...entry, state: WaypointState.PENDING,
+          ...(entry.planVisit ? { completedUnits: 0 } : {}),
+        })),
       };
     case "repeat":
       return {
@@ -208,6 +213,12 @@ export function missionRunnerReducer(state, action) {
         phase: RunnerPhase.BT_LOADING,
         progress: withProgress(state, action.index, WaypointState.RUNNING_BT),
       };
+    case "taskComplete":
+      return { ...state, progress: state.progress.map((entry, index) => (
+        index === action.index && entry.planVisit
+          ? { ...entry, completedUnits: Math.min(entry.planVisit.quantity,
+            (entry.completedUnits || 0) + action.units) } : entry
+      )) };
     case "finish":
       {
         const indices = action.indices || [action.index];
@@ -240,6 +251,7 @@ export function missionRunnerReducer(state, action) {
           ...state,
           status: RunnerStatus.FAILED,
           reason: action.reason || "Mission failed",
+          failureDetail: action.failureDetail || "",
           activeIndices: [],
           progress: indices.length
             ? withProgressIndices(state, indices, WaypointState.FAILED)
@@ -257,6 +269,7 @@ export function missionRunnerReducer(state, action) {
         currentIndex: -1,
         phase: RunnerPhase.NONE,
         reason: action.reason || "Cancelled",
+        failureDetail: "",
         activeIndices: [],
         progress: resetActive
           ? withProgressIndices(state, state.activeIndices, WaypointState.PENDING)

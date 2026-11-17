@@ -21,7 +21,7 @@ import useMapEditStageCoordinator from "../../missionCanvas/hooks/useMapEditStag
 import useMissionMapScenePresentation from "./useMissionMapScenePresentation";
 
 export default function useWorkspaceMapScene({
-  workspace, design, runMapName, running, runtimeMapName, btNodeIsUp, setBtStatusText, runSpots, runMissionFlowNodes, runMissionFlowEdges
+  workspace, design, runMapName, running, runtimeMapName, btNodeIsUp, setBtStatusText, runSpots, runMissionFlowNodes, runMissionFlowEdges, runDeliveryPlan
 }) {
   const {
     busy, layersByStage, missionMapLoaded, navigationRuntimeMode, runBtVisualizationActive,
@@ -171,6 +171,7 @@ export default function useWorkspaceMapScene({
     runBehaviorNodes,
     runMissionFlowNodes,
     runMissionFlowEdges,
+    runDeliveryPlan,
     activeLayers,
     setLayersByStage,
   });

@@ -14,7 +14,7 @@
 //
 // Author: Seongwoo Kim
 
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import {
   configureDesignLocalizationAmcl,
   sendInitialPoseEstimate,
@@ -33,7 +33,7 @@ import useDesignAtRobotWaypointController from "./useDesignAtRobotWaypointContro
 // navigation state; this hook owns route editing, waypoint selection/placement,
 // and the temporary localization flow used by At Robot.
 export default function useDesignWaypointInteraction({
-  design, workspace, designVisibleSpots, designDocumentReady, markDesignDirty, runSessionActive, runRouteView, runCommand, forgetMissionLocalBtSelection, waitForAutoLocalizedPose, mappingRuntimeActive, runRuntimeActive, missionRunnerActive, designLocalizationActive, invalidateNavigationStatus, clearLocalizationPoseCache, handleStopNavigation
+  design, workspace, designVisibleSpots, designDocumentReady, markDesignDirty, runSessionActive, runRouteView, runCommand, forgetMissionLocalBtSelection, waitForAutoLocalizedPose, mappingRuntimeActive, runRuntimeActive, missionRunnerActive, designLocalizationActive, invalidateNavigationStatus, clearLocalizationPoseCache, handleStopNavigation, designPlanRouteView
 }) {
   const {
     cancelPendingDesignLocalizationRef, setSelectedSpotId, clearBehaviorSelection,
@@ -49,6 +49,7 @@ export default function useDesignWaypointInteraction({
     setInteractionMode, setWorkspaceStage, busy, setMessage, setBusy, workspaceStageRef,
     interactionMode, setNavigationRuntimeMode, setRunRuntimeOwned, setRunShutdownPending,
   } = workspace;
+  const planActive = Boolean(design.missionMetadata?.delivery_plan?.enabled);
   const cancelPendingDesignLocalization = useCallback(() => (
     cancelPendingDesignLocalizationRef.current()
   ), [cancelPendingDesignLocalizationRef]);
@@ -87,7 +88,7 @@ export default function useDesignWaypointInteraction({
     routeMode: missionRouteMode,
     routeSourceId: missionRouteSourceId,
     routeView: designRouteView,
-    toggleMode: handleToggleMissionRouteMode,
+    toggleMode: toggleManualRouteMode,
     handleSpotClick: handleMissionRouteSpotClick,
     handleMapClick: handleMissionRouteMapClick,
     clearRoute: handleClearMissionRoute,
@@ -115,6 +116,17 @@ export default function useDesignWaypointInteraction({
   resetMissionRouteEditingRef.current = resetMissionRouteEditing;
   clearMissionRouteSourceRef.current = clearMissionRouteSource;
 
+  useEffect(() => {
+    if (planActive) resetMissionRouteEditing();
+  }, [planActive, resetMissionRouteEditing]);
+  const handleToggleMissionRouteMode = useCallback(() => {
+    if (planActive) {
+      setMessage("Select Manual in Mission Route to edit the saved manual route");
+      return false;
+    }
+    return toggleManualRouteMode();
+  }, [planActive, setMessage, toggleManualRouteMode]);
+
   const {
     renderedRouteView,
     designPanelRouteSpots,
@@ -123,7 +135,7 @@ export default function useDesignWaypointInteraction({
     runSessionActive,
     designDocumentReady,
     runRouteView,
-    designRouteView,
+    designRouteView: planActive ? designPlanRouteView : designRouteView,
   });
 
   const clearWaypointBehaviorSelection = useCallback(() => {
@@ -320,7 +332,7 @@ export default function useDesignWaypointInteraction({
   return {
     cancelPendingDesignLocalization,
     handleSelectSpot,
-    missionRouteMode,
+    missionRouteMode: planActive ? false : missionRouteMode,
     missionRouteSourceId,
     handleToggleMissionRouteMode,
     handleMissionRouteSpotClick,

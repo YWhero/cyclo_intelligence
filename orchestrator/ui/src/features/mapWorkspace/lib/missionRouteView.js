@@ -16,10 +16,12 @@
 
 import {
   filterMissionFlowEdges,
+  missionFlowEdgesForRouteOrder,
   missionStepSpotsFromMissionFlow,
   orderedSpotsFromMissionFlow,
 } from "./missionFlow";
 import { spotForMapDisplay } from "./missionSpots";
+import { deliveryExecutionSpots } from "./deliveryPlan";
 
 // Build one immutable view of a mission document for a specific map. Design
 // and Run call this independently so a stage switch cannot make authoring
@@ -30,13 +32,19 @@ export function deriveMissionRouteView({
   flowEdges = [],
   map = null,
   routeSourceId = "",
+  deliveryPlan = null,
 } = {}) {
   const visibleSpots = spots.map((spot) => spotForMapDisplay(spot, map));
-  const routeEdges = filterMissionFlowEdges(flowEdges, visibleSpots);
-  const orderedSpots = orderedSpotsFromMissionFlow(visibleSpots, flowNodes, routeEdges);
-  const executionSpots = missionStepSpotsFromMissionFlow(visibleSpots, flowNodes, routeEdges);
+  const routeEdges = filterMissionFlowEdges(deliveryPlan
+    ? missionFlowEdgesForRouteOrder(deliveryPlan.visits.map((visit) => visit.waypoint_id))
+    : flowEdges, visibleSpots);
+  const executionSpots = deliveryPlan
+    ? deliveryExecutionSpots(visibleSpots, deliveryPlan)
+    : missionStepSpotsFromMissionFlow(visibleSpots, flowNodes, routeEdges);
+  const orderedSpots = deliveryPlan
+    ? executionSpots : orderedSpotsFromMissionFlow(visibleSpots, flowNodes, routeEdges);
   const closed = (
-    executionSpots.length > orderedSpots.length
+    !deliveryPlan && executionSpots.length > orderedSpots.length
     && executionSpots.length > 2
     && executionSpots[0]?.id === executionSpots[executionSpots.length - 1]?.id
   );

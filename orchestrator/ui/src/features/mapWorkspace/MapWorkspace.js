@@ -123,6 +123,7 @@ export default function MapWorkspace({
     flowNodes: runMissionFlowNodes,
     flowEdges: runMissionFlowEdges,
     routeRepeatCount: runRouteRepeatCount,
+    deliveryPlan: runDeliveryPlan,
     revision: runMissionRevision,
     missionId: runMissionId,
     invalid: runMapSnapshotInvalid,
@@ -168,7 +169,7 @@ export default function MapWorkspace({
     designVisibleSpots, runVisibleSpots, runRouteView, renderedBehaviorNodes, renderedVisibleSpots,
     designPanelSpots, designPanelBehaviorNodes, layerToggles,
   } = useWorkspaceMapScene({
-    workspace, design, runMapName, running, runtimeMapName, btNodeIsUp, setBtStatusText, runSpots, runMissionFlowNodes, runMissionFlowEdges
+    workspace, design, runMapName, running, runtimeMapName, btNodeIsUp, setBtStatusText, runSpots, runMissionFlowNodes, runMissionFlowEdges, runDeliveryPlan
   });
 
   // ── Mission runner (Run stage): navigate → run waypoint BT → advance ──────
@@ -177,7 +178,7 @@ export default function MapWorkspace({
     invalidateNavGoal, stopMissionBt, missionRunnerFlags, missionRunner,
   } = useWorkspaceMissionRunner({
     workspace, runSpots, runMissionBtFiles, callService, running, btNodeIsUp, runRouteView,
-    routeRepeatCount: runRouteRepeatCount, btStatusRef, btStatusHistoryRef,
+    routeRepeatCount: runRouteRepeatCount, deliveryPlan: runDeliveryPlan, btStatusRef, btStatusHistoryRef,
     ensureMissionBtActive, releaseMissionBt, taskDisplayMessage
   });
 

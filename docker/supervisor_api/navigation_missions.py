@@ -36,6 +36,8 @@ import xml.etree.ElementTree as ET
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from supervisor_api.mission_planning import DeliveryPlanDefinition, build_delivery_plan
+
 
 router = APIRouter(prefix="/navigation/missions", tags=["navigation-missions"])
 
@@ -144,6 +146,39 @@ class MissionBtFileResponse(BaseModel):
     content: str = ""
     exists: bool = False
     revision: int = Field(default=0, ge=0)
+
+
+class MissionPlanRequest(BaseModel):
+    # Preview accepts an unsaved document. Run omits both fields and plans the
+    # stored mission under an expected revision, using the same calculation.
+    definition: DeliveryPlanDefinition | None = None
+    waypoints: list[MissionWaypoint] | None = None
+    expected_revision: int | None = Field(default=None, ge=0)
+
+
+@router.post("/{map_name}/plan")
+@_serialized_mission_mutation
+def plan_mission(map_name: str, request: MissionPlanRequest,
+                 mission_name: str = DEFAULT_MISSION_NAME):
+    if (request.definition is None) != (request.waypoints is None):
+        raise HTTPException(400, "Preview requires both definition and waypoints")
+    definition, waypoints = request.definition, request.waypoints
+    if definition is None:
+        manifest = _read_manifest(map_name, mission_name)
+        if not manifest.exists:
+            raise HTTPException(404, "Mission not found")
+        _require_manifest_revision(manifest, request.expected_revision)
+        try:
+            definition = DeliveryPlanDefinition(**manifest.metadata.get("delivery_plan", {}))
+        except ValueError as error:
+            raise HTTPException(400, f"Invalid delivery plan: {error}") from error
+        if not definition.enabled:
+            raise HTTPException(400, "Delivery plan is not enabled")
+        waypoints = manifest.waypoints
+    try:
+        return build_delivery_plan(definition, [_serialize_model(w) for w in waypoints])
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
 
 
 def _validate_safe_name(value: str, *, label: str) -> str:

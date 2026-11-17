@@ -1,3 +1,4 @@
+import { deliveryExecutionSpots, deliveryTaskXml, deliveryGoalProgress } from '../features/mapWorkspace/lib/deliveryPlan';
 // Copyright 2026 ROBOTIS CO., LTD.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -696,4 +697,64 @@ test("runs indefinitely until Stop cancels the current route", async () => {
   await act(async () => { await h.view.result.current.stop(); });
   await waitFor(() => expect(h.view.result.current.status).toBe(RunnerStatus.CANCELLED));
   expect(sendGoals).toHaveBeenCalled();
+});
+
+test("goal plan navigates once per visit and runs one transfer task per item", async () => {
+  const spots = SPOTS.map((spot, index) => ({ ...spot, planVisit: {
+    visit_id: `v${index}`, role: index ? "delivery" : "pickup", quantity: 2, task_repeats: 2,
+  } }));
+  const h = makeHarness({ orderedSpots: spots });
+  act(() => { h.view.result.current.start(); });
+  for (let task = 1; task <= 4; task += 1) {
+    await waitFor(() => expect(h.callService).toHaveBeenCalledTimes(task));
+    expect(h.sendGoal).toHaveBeenCalledTimes(task <= 2 ? 1 : 2);
+    await completeBt(h.btStatusRef);
+  }
+  await waitFor(() => expect(h.view.result.current.status).toBe(RunnerStatus.DONE));
+  expect(h.sendGoal).toHaveBeenCalledTimes(2);
+  expect(h.view.result.current.progress.map((entry) => entry.completedUnits)).toEqual([2, 2]);
+});
+
+test("failed second transfer preserves only the first completed item", async () => {
+  const h = makeHarness({ orderedSpots: [{ ...SPOTS[1], planVisit: {
+    visit_id: "v1", role: "delivery", quantity: 2, task_repeats: 2,
+  } }] });
+  act(() => { h.view.result.current.start(); });
+  await waitFor(() => expect(h.callService).toHaveBeenCalledTimes(1));
+  await completeBt(h.btStatusRef);
+  await waitFor(() => expect(h.callService).toHaveBeenCalledTimes(2));
+  await act(async () => {
+    h.btStatusRef.current = "running";
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    h.btStatusRef.current = "failed";
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  await waitFor(() => expect(h.view.result.current.status).toBe(RunnerStatus.FAILED));
+  expect(h.view.result.current.progress[0].completedUnits).toBe(1);
+  expect(h.sendGoal).toHaveBeenCalledTimes(1);
+});
+
+test("three-item delivery infers both pick/place once, then right pick/place once", async () => {
+  const plan = { goals: [{ waypoint_id: "b", quantity: 3 }], visits: [
+    { visit_id: "v1", waypoint_id: "a", role: "pickup", quantity: 2, task_repeats: 1, arm_mode: "both", task_path: "both.xml" },
+    { visit_id: "v2", waypoint_id: "b", role: "delivery", quantity: 2, task_repeats: 1, arm_mode: "both", task_path: "both.xml" },
+    { visit_id: "v3", waypoint_id: "a", role: "pickup", quantity: 1, task_repeats: 1, arm_mode: "right", task_path: "right.xml" },
+    { visit_id: "v4", waypoint_id: "b", role: "delivery", quantity: 1, task_repeats: 1, arm_mode: "right", task_path: "right.xml" },
+    { visit_id: "v5", waypoint_id: "a", role: "return", quantity: 0, task_repeats: 0, arm_mode: "none", task_path: "" },
+  ] };
+  const bothXml = filledBt.replace('<Wait ', '<Wait name="both" ');
+  const rightXml = filledBt.replace('<Wait ', '<Wait name="right" ');
+  const h = makeHarness({ orderedSpots: deliveryExecutionSpots(SPOTS, plan),
+    resolveBtXml: (spot) => deliveryTaskXml(spot, { "both.xml": bothXml, "right.xml": rightXml }),
+  });
+  act(() => { h.view.result.current.start(); });
+  for (let task = 1; task <= 4; task += 1) {
+    await waitFor(() => expect(h.callService).toHaveBeenCalledTimes(task));
+    expect(h.callService.mock.calls[task - 1][2].tree_xml).toBe(task <= 2 ? bothXml : rightXml);
+    await completeBt(h.btStatusRef);
+  }
+  await waitFor(() => expect(h.view.result.current.status).toBe(RunnerStatus.DONE));
+  expect(h.sendGoal).toHaveBeenCalledTimes(5);
+  expect(h.callService).toHaveBeenCalledTimes(4);
+  expect(deliveryGoalProgress(plan, h.view.result.current.progress)[0].completed).toBe(3);
 });

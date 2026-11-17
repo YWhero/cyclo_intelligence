@@ -15,7 +15,10 @@
 // Author: Seongwoo Kim
 
 import { MdDelete } from "react-icons/md";
+import { useEffect, useState } from "react";
 import { localBtPathForSpot } from "../../../mapWorkspace/lib/missionBtFiles";
+import DeliveryPlanDialog from "../plan/DeliveryPlanDialog";
+import { deliveryTaskPath } from "../../../mapWorkspace/lib/deliveryPlan";
 
 export default function DesignStageSidebar({
   busy,
@@ -24,6 +27,13 @@ export default function DesignStageSidebar({
   designPanelRouteClosed,
   designPanelRouteSpots,
   routeRepeatCount = 1,
+  deliveryPlan,
+  planDocumentKey,
+  planMapName,
+  onDeliveryPlanChange,
+  onRouteSourceChange,
+  planRouteLoading,
+  planRouteError,
   designPanelSpots,
   editingSpotId,
   editingSpotLabel,
@@ -47,6 +57,8 @@ export default function DesignStageSidebar({
   selectedBehaviorNodeId,
   selectedSpotId,
 }) {
+  const [planOpen, setPlanOpen] = useState(false);
+  useEffect(() => { setPlanOpen(false); }, [planDocumentKey]);
   const [repeatDraft, setRepeatDraft] = useState(String(routeRepeatCount > 1 ? routeRepeatCount : 2));
   useEffect(() => {
     setRepeatDraft(String(routeRepeatCount > 1 ? routeRepeatCount : 2));
@@ -148,6 +160,10 @@ export default function DesignStageSidebar({
               Mission Route
             </span>
             <div className="flex items-center gap-1.5">
+              <button type="button" disabled={!designDocumentReady || !!busy || designPanelSpots.length < 2}
+                onClick={() => setPlanOpen(true)} aria-label="Open Plan"
+                className="h-7 px-2.5 text-[11px] font-semibold disabled:opacity-45"
+                style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: deliveryPlan?.enabled ? "var(--mc-accent-soft)" : "var(--mc-surface)", color: "var(--mc-text)" }}>Plan{deliveryPlan?.enabled ? " ●" : ""}</button>
               {designPanelRouteClosed && <span className="text-[10.5px] font-mono px-2 py-1" style={{ borderRadius: 6, backgroundColor: "color-mix(in srgb, var(--mc-success) 14%, transparent)", color: "var(--mc-success)" }}>closed loop</span>}
               {/* Only while a route exists — map clicks can only ADD
                   edges, so this is the sole way to discard a route (or a
@@ -168,7 +184,18 @@ export default function DesignStageSidebar({
             </div>
           </div>
           <div className="grid gap-2">
-          <div className="flex items-center gap-2 text-xs">
+            {deliveryPlan && <div className="flex gap-1.5" role="group" aria-label="Route source">
+              {["manual", "plan"].map((source) => {
+                const active = Boolean(deliveryPlan.enabled) === (source === "plan");
+                return <button key={source} type="button" aria-pressed={active} aria-label={`Use ${source} route`}
+                  disabled={!designDocumentReady || !!busy} onClick={() => onRouteSourceChange?.(source)}
+                  className="h-7 px-3 text-[11px] font-semibold disabled:opacity-45"
+                  style={{ borderRadius: 7, border: `1px solid ${active ? "var(--mc-accent)" : "var(--mc-border-strong)"}`, color: active ? "var(--mc-accent)" : "var(--mc-text-muted)", backgroundColor: active ? "var(--mc-accent-soft)" : "var(--mc-surface)" }}>
+                  {source === "manual" ? "Manual" : "Plan"}
+                </button>;
+              })}
+            </div>}
+          {deliveryPlan?.enabled ? <div className="text-xs" style={{ color: "var(--mc-accent)" }}>Plan route · {deliveryPlan.object_name} · {deliveryPlan.goals.reduce((sum, goal) => sum + goal.quantity, 0)} items</div> : <div className="flex items-center gap-2 text-xs">
             <label htmlFor="mission-route-repeat" className="shrink-0">Repeat route</label>
             <select id="mission-route-repeat" aria-label="Repeat route"
               value={routeRepeatCount === 0 ? "forever" : routeRepeatCount === 1 ? "once" : "count"}
@@ -188,10 +215,12 @@ export default function DesignStageSidebar({
               onBlur={commitRepeatDraft}
               onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
               className="h-7 w-16 px-2" style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-text)" }} />}
-          </div>
+          </div>}
           </div>
           <div className="min-h-0 overflow-auto pr-1">
             <div className="grid gap-0">
+              {planRouteLoading && <div role="status" className="text-xs" style={{ color: "var(--mc-text-muted)" }}>Generating Plan route…</div>}
+              {planRouteError && <div role="alert" className="text-xs break-words" style={{ color: "var(--mc-danger)" }}>{planRouteError}</div>}
               {designPanelRouteSpots.map((spot, index) => {
                 const selected = spot.id === selectedSpotId;
                 const routeEnd = index === designPanelRouteSpots.length - 1;
@@ -214,7 +243,10 @@ export default function DesignStageSidebar({
                           className="min-w-0 text-left"
                         >
                           <span className="block truncate text-[12.5px] font-semibold" style={{ color: "var(--mc-text)" }}>{spot.label || spot.id}</span>
-                          <span className="block truncate text-[10px] font-mono" style={{ color: "var(--mc-text-subtle)" }}>{localBtPathForSpot(spot)}</span>
+                          <span className="block truncate text-[10px] font-mono" style={{ color: "var(--mc-text-subtle)" }}>{spot.planVisit
+                            ? `${spot.planVisit.role} · ${spot.planVisit.quantity} items${spot.planVisit.arm_mode && spot.planVisit.arm_mode !== "none" ? ` · ${spot.planVisit.arm_mode} arms` : ""}`
+                            : localBtPathForSpot(spot)}</span>
+                          {spot.planVisit && <span className="block truncate text-[10px] font-mono" style={{ color: "var(--mc-text-subtle)" }}>{spot.planVisit.role === "return" ? "Navigation only" : deliveryTaskPath(spot) || "Task not assigned"}</span>}
                         </button>
                         {missionRouteMode && <div className="flex items-center gap-1">
                           <button type="button" aria-label={`Move visit ${index + 1} up`} disabled={!!busy || index === 0} onClick={() => onMoveRouteSpot(index, -1)} className="h-7 w-7 text-[12px] font-semibold disabled:opacity-40" style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-text-muted)" }}>↑</button>
@@ -256,7 +288,7 @@ export default function DesignStageSidebar({
                   </div>
                 </div>
               )}
-              {designPanelRouteSpots.length === 0 && (
+              {designPanelRouteSpots.length === 0 && !deliveryPlan?.enabled && (
                 <div className="text-[12px]" style={{ color: "var(--mc-text-muted)" }}>
                   {missionRouteMode
                     ? "Click waypoints on the map or in the list to build the route."
@@ -267,6 +299,8 @@ export default function DesignStageSidebar({
           </div>
         </div>
       </div>
+      {planOpen && <DeliveryPlanDialog key={planDocumentKey} definition={deliveryPlan} spots={designPanelSpots}
+        mapName={planMapName} disabled={!!busy || !designDocumentReady} onApply={onDeliveryPlanChange} onClose={() => setPlanOpen(false)} />}
     </aside>
   );
 }

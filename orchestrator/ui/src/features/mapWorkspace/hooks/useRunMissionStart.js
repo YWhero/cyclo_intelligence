@@ -64,13 +64,13 @@ export default function useRunMissionStart({
       });
       if (request !== runStartRequestRef.current || result?.stale) return false;
       const fresh = result?.snapshot;
-      const executionSpots = fresh
+      const executionSpots = fresh?.deliveryPlan?.visits || (fresh
         ? missionStepSpotsFromMissionFlow(
             fresh.spots,
             fresh.flowNodes,
             fresh.flowEdges,
           )
-        : [];
+        : []);
       if (!fresh || !executionSpots.length) {
         setMessage("No route to run — connect waypoints in Design first");
         return false;

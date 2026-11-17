@@ -186,7 +186,7 @@ export function useMissionRunner({
     }
   }, [btStatusRef, btStatusHistoryRef]);
 
-  const runWaypointBt = useCallback(async (index, xml, signal) => {
+  const runWaypointBt = useCallback(async (index, xml, signal, { finish = true, units = 0 } = {}) => {
     const spot = spotsRef.current[index];
     const label = (spot && (spot.label || spot.id)) || `Waypoint ${index + 1}`;
 
@@ -224,7 +224,9 @@ export function useMissionRunner({
     const outcome = await awaitBtTerminal(signal, baselineSequence);
     if (outcome === "completed") {
       btNeedsStopRef.current = false;
-      dispatch({ type: "finish", index, skipped: false });
+      throwIfAborted(signal);
+      if (units) dispatch({ type: "taskComplete", index, units });
+      if (finish) dispatch({ type: "finish", index, skipped: false });
       return true;
     }
     const reasonByOutcome = {
@@ -369,8 +371,17 @@ export function useMissionRunner({
       return { ok: true, nextIndex: endpointIndex + 1 };
     }
 
-    const ok = await runWaypointBt(endpointIndex, endpointXml, signal);
-    return { ok, nextIndex: endpointIndex + 1 };
+    const visit = spots[endpointIndex].planVisit;
+    const repeats = visit ? visit.task_repeats : 1;
+    for (let task = 0; task < repeats; task += 1) {
+      throwIfAborted(signal);
+      const ok = await runWaypointBt(endpointIndex, endpointXml, signal, {
+        finish: task === repeats - 1,
+        units: visit ? visit.quantity / repeats : 0,
+      });
+      if (!ok) return { ok: false, nextIndex: endpointIndex + 1 };
+    }
+    return { ok: true, nextIndex: endpointIndex + 1 };
   }, [runWaypointBt, pausableNavigation, sendPausableGoal]);
 
   const start = useCallback(() => {
@@ -515,6 +526,7 @@ export function useMissionRunner({
     status: state.status,
     phase: state.phase,
     iteration: state.iteration,
+    repeatCount,
     currentIndex: state.currentIndex,
     total: state.total,
     progress: state.progress,

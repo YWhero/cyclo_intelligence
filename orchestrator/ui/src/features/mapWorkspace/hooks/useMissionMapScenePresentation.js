@@ -66,6 +66,7 @@ export default function useMissionMapScenePresentation({
   runBehaviorNodes,
   runMissionFlowNodes,
   runMissionFlowEdges,
+  runDeliveryPlan,
   activeLayers,
   setLayersByStage,
 }) {
@@ -95,7 +96,8 @@ export default function useMissionMapScenePresentation({
     spots: runVisibleSpots,
     flowNodes: runMissionFlowNodes || [],
     flowEdges: runMissionFlowEdges || [],
-  }), [runMissionFlowEdges, runMissionFlowNodes, runVisibleSpots]);
+    deliveryPlan: runDeliveryPlan,
+  }), [runMissionFlowEdges, runMissionFlowNodes, runVisibleSpots, runDeliveryPlan]);
 
   const renderedBehaviorNodes = runSessionActive ? runBehaviorNodes : designBehaviorNodes;
   const renderedVisibleSpots = runSessionActive ? runVisibleSpots : designVisibleSpots;

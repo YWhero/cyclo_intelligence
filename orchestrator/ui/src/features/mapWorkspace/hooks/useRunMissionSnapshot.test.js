@@ -15,11 +15,12 @@
 // Author: Seongwoo Kim
 
 import { act, renderHook } from "@testing-library/react";
-import { getNavigationMission } from "../../../utils/navigationMissionsApi";
+import { getNavigationMission, planNavigationMission } from "../../../utils/navigationMissionsApi";
 import useRunMissionSnapshot, { emptyRunMissionSnapshot } from "./useRunMissionSnapshot";
 
 jest.mock("../../../utils/navigationMissionsApi", () => ({
   getNavigationMission: jest.fn(),
+  planNavigationMission: jest.fn(),
 }));
 
 const loadLegacySpotsForMap = jest.fn();
@@ -361,4 +362,48 @@ test("cancelAndClear makes a late rejected request inert", async () => {
     stale: true,
   });
   expect(view.result.current.snapshot.invalid).toBe(true);
+});
+
+test("loads a saved goal plan at its revision and ignores manual route repeats", async () => {
+  const plan = { goals: [{ waypoint_id: "A", quantity: 2 }], visits: [
+    { waypoint_id: "S", role: "pickup", quantity: 2, task_repeats: 2 },
+    { waypoint_id: "A", role: "delivery", quantity: 2, task_repeats: 2 },
+    { waypoint_id: "S", role: "return", quantity: 0, task_repeats: 0 },
+  ] };
+  getNavigationMission.mockResolvedValue({ ...manifest("S"), waypoints: [waypoint("S"), waypoint("A")],
+    metadata: { delivery_plan: { enabled: true }, route_repeat_count: 0 } });
+  planNavigationMission.mockResolvedValue(plan);
+  loadMissionBtFileOrDefault.mockResolvedValue('<root><BehaviorTree ID="MainTree"><Wait duration="1"/></BehaviorTree></root>');
+  const view = renderSnapshotHook();
+  await act(async () => { await view.result.current.load("warehouse", "delivery"); });
+  expect(planNavigationMission).toHaveBeenCalledWith("warehouse", { expected_revision: 4 }, "delivery");
+  expect(view.result.current.snapshot.deliveryPlan).toEqual(plan);
+  expect(view.result.current.snapshot.routeRepeatCount).toBe(1);
+  expect(view.result.current.snapshot.flowEdges.map((edge) => edge.target)).toEqual(["A", "S"]);
+});
+
+test("rejects a plan with empty transfer tasks without committing a partial snapshot", async () => {
+  getNavigationMission.mockResolvedValue({ ...manifest("S"), metadata: { delivery_plan: { enabled: true } } });
+  planNavigationMission.mockResolvedValue({ visits: [{ waypoint_id: "S", role: "pickup", task_repeats: 1 }] });
+  loadMissionBtFileOrDefault.mockResolvedValue("");
+  const view = renderSnapshotHook();
+  await act(async () => { await expect(view.result.current.load("warehouse", "delivery")).rejects.toThrow("pickup task"); });
+  expect(view.result.current.snapshot.invalid).toBe(true);
+});
+
+test("loads only the arm variants selected by the generated visits at one revision", async () => {
+  const source = { ...waypoint("S"), local_bt_files: ["locals/S/main.xml", "locals/S/both.xml", "locals/S/right.xml", "locals/S/unused.xml"] };
+  getNavigationMission.mockResolvedValue({ ...manifest("S"), waypoints: [source],
+    metadata: { delivery_plan: { enabled: true } } });
+  planNavigationMission.mockResolvedValue({ visits: [
+    { waypoint_id: "S", role: "pickup", quantity: 2, task_repeats: 1, arm_mode: "both", task_path: "locals/S/both.xml" },
+    { waypoint_id: "S", role: "pickup", quantity: 1, task_repeats: 1, arm_mode: "right", task_path: "locals/S/right.xml" },
+  ] });
+  loadMissionBtFileOrDefault.mockResolvedValue('<root><BehaviorTree ID="MainTree"><Wait duration="1"/></BehaviorTree></root>');
+  const view = renderSnapshotHook();
+  await act(async () => { await view.result.current.load("warehouse", "delivery"); });
+  const paths = loadMissionBtFileOrDefault.mock.calls.map((call) => call[2]);
+  expect(paths).toEqual(expect.arrayContaining(["locals/S/both.xml", "locals/S/right.xml"]));
+  expect(paths).not.toContain("locals/S/unused.xml");
+  expect(loadMissionBtFileOrDefault.mock.calls.every((call) => call[4] === 4)).toBe(true);
 });

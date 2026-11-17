@@ -14,6 +14,7 @@
 //
 // Author: Seongwoo Kim
 
+import { deliveryGoalProgress } from "../../../mapWorkspace/lib/deliveryPlan";
 import { MISSION_TEXT, MISSION_TEXT_MUTED } from "../../../mapWorkspace/lib/theme";
 import { Panel, SessionRow } from "../../../mapWorkspace/components/primitives";
 
@@ -76,6 +77,17 @@ export default function RunSessionPanel({
         </select>
       </label>
       {taskParameters && <div className="flex justify-end">{taskParameters}</div>}
+      {hasLoadedSnapshot && runner.deliveryPlan && (
+        <details className="text-xs rounded-lg p-2" style={{ backgroundColor: "var(--mc-surface-2)" }} open>
+          <summary className="cursor-pointer font-semibold">Plan · {runner.deliveryPlan.object_name} · {runner.deliveryPlan.trip_count} trips</summary>
+          <div className="grid gap-1 mt-2" aria-label="Delivery progress">
+            {deliveryGoalProgress(runner.deliveryPlan, runner.progress).map((goal) => (
+              <SessionRow key={goal.waypoint_id} label={goal.label} value={`${goal.completed} / ${goal.quantity}`} />
+            ))}
+            <span style={{ color: MISSION_TEXT_MUTED }}>Counted after successful tasks; objects are not sensor-verified.</span>
+          </div>
+        </details>
+      )}
       {running && (
         <div className="flex items-center justify-between gap-2 text-xs min-w-0">
           <span style={{ color: MISSION_TEXT_MUTED }}>Localization</span>
@@ -87,6 +99,10 @@ export default function RunSessionPanel({
             {poseReady ? "Ready" : "Set robot pose"}
           </span>
         </div>
+      )}
+      {showProgress && (
+        runner.repeatCount !== 1 && <SessionRow label="Route pass"
+          value={`${runner.iteration || 1} / ${runner.repeatCount === 0 ? "∞" : runner.repeatCount}`} />
       )}
       {showProgress && (
         <SessionRow
@@ -124,6 +140,9 @@ export default function RunSessionPanel({
                 <span className="shrink-0 tabular-nums" style={{ color: MISSION_TEXT_MUTED, width: 18 }}>{index + 1}</span>
                 <span className="truncate flex-1" style={{ color: MISSION_TEXT }}>
                   {returnsToStart ? `Return to ${entry.label}` : entry.label}
+                  {entry.planVisit && <span className="ml-1" style={{ color: MISSION_TEXT_MUTED }}>
+                    · {entry.planVisit.role}{entry.planVisit.quantity > 0 ? ` ×${entry.planVisit.quantity}` : ""}{entry.planVisit.arm_mode && entry.planVisit.arm_mode !== "none" ? ` · ${entry.planVisit.arm_mode} arms` : ""}
+                  </span>}
                 </span>
                 {meta.note && (
                   <span className="shrink-0 font-mono text-[10.5px]" style={{ color: meta.color }}>{meta.note}</span>

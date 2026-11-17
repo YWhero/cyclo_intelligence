@@ -21,6 +21,7 @@ import { STAGE_AUTHORING } from "../../mapWorkspace/lib/stages";
 import { filterMissionFlowEdges, syncMissionFlowNodesWithSpots } from "../../mapWorkspace/lib/missionFlow";
 import useWaypointTaskFileController from "./useWaypointTaskFileController";
 import useDesignDocumentContentController from "./useDesignDocumentContentController";
+import useDesignPlanRoute from "./useDesignPlanRoute";
 
 export default function useDesignEditingControllers({
   design, workspace, designVisibleSpots, designDocumentReady, runCommand, runSessionActive, runRouteView, waitForAutoLocalizedPose, mappingRuntimeActive, runRuntimeActive, missionRunnerActive, designLocalizationActive, invalidateNavigationStatus, clearLocalizationPoseCache, handleStopNavigation
@@ -174,6 +175,28 @@ export default function useDesignEditingControllers({
     applyMissionMetadata((current) => ({ ...current, route_repeat_count: count }));
   }, [applyMissionMetadata, busy, design.missionMetadata, designDocumentReady, markDesignDirty]);
 
+  const designPlanRoute = useDesignPlanRoute({
+    definition: design.missionMetadata?.delivery_plan,
+    spots: designVisibleSpots, mapName, missionName, ready: designDocumentReady,
+  });
+
+  const handleDeliveryPlanChange = useCallback((definition, preview) => {
+    if (!designDocumentReady || busy) return;
+    markDesignDirty();
+    resetMissionRouteEditingRef.current();
+    designPlanRoute.acceptPreview(definition, preview);
+    applyMissionMetadata((current) => ({ ...current, delivery_plan: definition }));
+    setMessage(definition.enabled
+      ? "Plan applied. Save Mission to use it in Run."
+      : "Manual route selected. Save Mission to use it in Run.");
+  }, [applyMissionMetadata, busy, designDocumentReady, designPlanRoute, markDesignDirty, resetMissionRouteEditingRef, setMessage]);
+
+  const handleRouteSourceChange = useCallback((source) => {
+    const definition = design.missionMetadata?.delivery_plan;
+    if (!definition || Boolean(definition.enabled) === (source === "plan")) return;
+    handleDeliveryPlanChange({ ...definition, enabled: source === "plan" });
+  }, [design.missionMetadata, handleDeliveryPlanChange]);
+
   const {
     cancelPendingDesignLocalization,
     handleSelectSpot,
@@ -205,7 +228,7 @@ export default function useDesignEditingControllers({
     handleCreateSpotAtRobot,
     handleCompleteDesignAtRobotPose,
   } = useDesignWaypointInteraction({
-    design, workspace, designVisibleSpots, designDocumentReady, markDesignDirty, runSessionActive, runRouteView, runCommand, forgetMissionLocalBtSelection, waitForAutoLocalizedPose, mappingRuntimeActive, runRuntimeActive, missionRunnerActive, designLocalizationActive, invalidateNavigationStatus, clearLocalizationPoseCache, handleStopNavigation
+    design, workspace, designVisibleSpots, designDocumentReady, markDesignDirty, runSessionActive, runRouteView, runCommand, forgetMissionLocalBtSelection, waitForAutoLocalizedPose, mappingRuntimeActive, runRuntimeActive, missionRunnerActive, designLocalizationActive, invalidateNavigationStatus, clearLocalizationPoseCache, handleStopNavigation, designPlanRouteView: designPlanRoute.routeView
   });
 
   return {
@@ -220,6 +243,8 @@ export default function useDesignEditingControllers({
     handleToggleMissionRouteMode, handleMissionRouteSpotClick, handleMissionRouteMapClick,
     handleClearMissionRoute, handleOpenMissionRouteLoop, handleMoveRouteSpot, handleRemoveRouteSpot,
     handleRouteRepeatCountChange,
+    handleDeliveryPlanChange,
+    handleRouteSourceChange, planRouteLoading: designPlanRoute.loading, planRouteError: designPlanRoute.error,
     resetMissionRouteEditing, renderedRouteView, designPanelRouteSpots, designPanelRouteClosed,
     createDesignWaypointOnMap, importDesignWaypoint, handleMoveSpot, handleStartRenameSpot,
     handleCancelSpotRename, handleCommitSpotRename, handleDeleteSpot, handleOpenWaypointBt,

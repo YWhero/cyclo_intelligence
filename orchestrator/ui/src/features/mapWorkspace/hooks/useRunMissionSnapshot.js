@@ -15,13 +15,15 @@
 // Author: Seongwoo Kim
 
 import { useCallback, useRef, useState } from "react";
-import { getNavigationMission } from "../../../utils/navigationMissionsApi";
+import { getNavigationMission, planNavigationMission } from "../../../utils/navigationMissionsApi";
+import { requireDeliveryTasks, deliveryExecutionSpots, deliveryTaskPath } from "../lib/deliveryPlan";
 import {
   buildGlobalMissionXml,
   missionBtFileDefaultsForRunSpots,
 } from "../lib/missionBtFiles";
 import {
   missionStepSpotsFromMissionFlow,
+  missionFlowEdgesForRouteOrder,
   normalizeMissionFlow,
 } from "../lib/missionFlow";
 import {
@@ -51,6 +53,7 @@ export function emptyRunMissionSnapshot({
     flowNodes: [],
     flowEdges: [],
     routeRepeatCount: 1,
+    deliveryPlan: null,
     invalid: true,
   };
 }
@@ -108,15 +111,25 @@ export default function useRunMissionSnapshot({
 
       let flow;
       let btFiles;
+      let deliveryPlan = null;
       if (exists) {
         spots = spotsFromMissionWaypoints(mapName, mission.waypoints);
         flow = normalizeMissionFlow(spots, mission.metadata?.mission_flow);
 
-        // Run consumes the selected local_bt for each waypoint. Alternate
-        // authoring files are intentionally not fetched here.
+        // Manual routes load local_bt; a Plan additionally loads only the
+        // arm-specific variants selected for its visits at the same revision.
         const defaults = missionBtFileDefaultsForRunSpots(spots);
         const globalPath = mission.global_bt || "global.xml";
         const expectedRevision = Number.isInteger(mission.revision) ? mission.revision : 0;
+        if (mission.metadata?.delivery_plan?.enabled) {
+          deliveryPlan = await planNavigationMission(mapName, {
+            expected_revision: expectedRevision,
+          }, missionRequestName(missionName));
+          deliveryExecutionSpots(spots, deliveryPlan).forEach((spot) => {
+            const path = deliveryTaskPath(spot);
+            if (spot.planVisit.task_repeats > 0 && path) defaults[path] ??= "";
+          });
+        }
         defaults[globalPath] = buildGlobalMissionXml(
           missionStepSpotsFromMissionFlow(spots, flow.nodes, flow.edges),
         );
@@ -131,6 +144,12 @@ export default function useRunMissionSnapshot({
           ),
         ]));
         btFiles = Object.fromEntries(entries);
+        if (deliveryPlan) {
+          requireDeliveryTasks(spots, deliveryPlan, btFiles);
+          flow = { ...flow, edges: missionFlowEdgesForRouteOrder(
+            deliveryPlan.visits.map((visit) => visit.waypoint_id),
+          ) };
+        }
       } else {
         spots = await loadLegacySpotsForMap(mapName, { apply: false });
         flow = normalizeMissionFlow(orderedMissionSpots(spots));
@@ -156,10 +175,11 @@ export default function useRunMissionSnapshot({
         btFiles,
         flowNodes: flow.nodes,
         flowEdges: flow.edges,
-routeRepeatCount: Number.isInteger(mission.metadata?.route_repeat_count)
-  && mission.metadata.route_repeat_count >= 0
-  && mission.metadata.route_repeat_count <= 999
-  ? mission.metadata.route_repeat_count : 1,
+        deliveryPlan,
+        routeRepeatCount: deliveryPlan ? 1 : Number.isInteger(mission.metadata?.route_repeat_count)
+          && mission.metadata.route_repeat_count >= 0
+          && mission.metadata.route_repeat_count <= 999
+          ? mission.metadata.route_repeat_count : 1,
         invalid: false,
       };
       snapshotRef.current = committedSnapshot;

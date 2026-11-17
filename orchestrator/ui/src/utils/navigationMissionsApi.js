@@ -49,7 +49,9 @@ async function request(path = '', init) {
     let message = `${response.status} ${response.statusText}`;
     try {
       const body = await response.json();
-      message = body.detail || body.message || message;
+      message = Array.isArray(body.detail)
+        ? body.detail.map((entry) => `${entry.loc?.slice(1).join(".") || "Plan"}: ${entry.msg}`).join("; ")
+        : body.detail || body.message || message;
     } catch {
       // Keep the HTTP status for non-JSON errors.
     }
@@ -69,6 +71,12 @@ export function getNavigationMissions(mapName) {
 
 export function getNavigationMission(mapName, missionName = "") {
   return request(`/${encodeURIComponent(mapName)}${missionQuery(missionName)}`);
+}
+
+export function planNavigationMission(mapName, payload, missionName = "") {
+  return request(`/${encodeURIComponent(mapName)}/plan${missionQuery(missionName)}`, {
+    method: 'POST', body: JSON.stringify(payload),
+  });
 }
 
 export function saveNavigationMission(mapName, mission, missionName = "") {
