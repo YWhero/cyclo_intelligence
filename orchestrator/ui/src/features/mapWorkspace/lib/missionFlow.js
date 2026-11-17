@@ -21,13 +21,14 @@ export function missionFlowEdgeId(source, target) {
 }
 
 export function missionFlowEdgesForRouteOrder(orderedIds, closed = false) {
-  const ids = orderedIds.filter((id, index) => id && orderedIds.indexOf(id) === index);
+  const ids = orderedIds.filter(Boolean);
   const edges = ids.slice(0, -1).map((source, index) => {
     const target = ids[index + 1];
     return {
-      id: missionFlowEdgeId(source, target),
+      id: `${missionFlowEdgeId(source, target)}_${index}`,
       source,
       target,
+      routeStep: index,
       type: "smoothstep",
       animated: false,
     };
@@ -36,9 +37,10 @@ export function missionFlowEdgesForRouteOrder(orderedIds, closed = false) {
     const source = ids[ids.length - 1];
     const target = ids[0];
     edges.push({
-      id: missionFlowEdgeId(source, target),
+      id: `${missionFlowEdgeId(source, target)}_${ids.length - 1}`,
       source,
       target,
+      routeStep: ids.length - 1,
       type: "smoothstep",
       animated: false,
     });
@@ -79,6 +81,7 @@ export function normalizeMissionFlow(spots, storedFlow = null) {
       id: edge.id || missionFlowEdgeId(edge.source, edge.target),
       source: edge.source,
       target: edge.target,
+      ...(Number.isInteger(edge.routeStep) ? { routeStep: edge.routeStep } : {}),
       type: "smoothstep",
       animated: false,
     }));
@@ -127,6 +130,7 @@ export function serializeMissionFlow(nodes, edges) {
       id: edge.id,
       source: edge.source,
       target: edge.target,
+      ...(Number.isInteger(edge.routeStep) ? { routeStep: edge.routeStep } : {}),
     })),
   };
 }
@@ -136,6 +140,19 @@ export function orderedSpotIdsFromMissionFlow(spots, nodes, edges, { includeClos
   const validEdges = edges.filter((edge) => (
     spotById.has(edge.source) && spotById.has(edge.target)
   ));
+  // New routes store traversal order on each edge. A repeated waypoint is a
+  // second visit, not a second graph node, so graph traversal cannot recover it.
+  if (validEdges.length && validEdges.every((edge) => Number.isInteger(edge.routeStep))) {
+    const ordered = [...validEdges].sort((a, b) => a.routeStep - b.routeStep);
+    const continuous = ordered.every((edge, index) => (
+      edge.routeStep === index && (index === 0 || ordered[index - 1].target === edge.source)
+    ));
+    if (continuous) {
+      const ids = [ordered[0].source, ...ordered.map((edge) => edge.target)];
+      if (!includeClosingTarget && ids.length > 2 && ids[0] === ids[ids.length - 1]) ids.pop();
+      return ids;
+    }
+  }
   // A single waypoint needs no connecting edge (e.g. ObservationMode).
   // Multiple disconnected waypoints must still be connected explicitly.
   if (validEdges.length === 0) return spots.length === 1 && edges.length === 0 ? [spots[0].id] : [];

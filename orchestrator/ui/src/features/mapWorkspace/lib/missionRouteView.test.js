@@ -1,3 +1,4 @@
+import { missionFlowEdgesForRouteOrder, serializeMissionFlow, normalizeMissionFlow } from './missionFlow';
 // Copyright 2026 ROBOTIS CO., LTD.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -129,3 +130,13 @@ test("converts legacy waypoint cells independently for each map", () => {
  test('multiple disconnected waypoints remain non-executable',()=>{
  expect(deriveMissionRouteView({spots,flowNodes,flowEdges:[]}).executionSpots).toEqual([]);
  });
+
+test("preserves repeated intermediate visits through save and load", () => {
+  const edges = missionFlowEdgesForRouteOrder(["a", "b", "c", "b", "c"], true);
+  const stored = serializeMissionFlow(flowNodes, edges);
+  const loaded = normalizeMissionFlow(spots, stored);
+  const view = deriveMissionRouteView({ spots, flowNodes: loaded.nodes, flowEdges: loaded.edges });
+  expect(view.orderedSpots.map((spot) => spot.id)).toEqual(["a", "b", "c", "b", "c"]);
+  expect(view.executionSpots.map((spot) => spot.id)).toEqual(["a", "b", "c", "b", "c", "a"]);
+  expect(view.closed).toBe(true);
+});

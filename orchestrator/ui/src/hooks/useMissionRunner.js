@@ -68,6 +68,7 @@ function throwIfAborted(signal) {
 
 export function useMissionRunner({
   orderedSpots,
+  repeatCount = 1,
   missionWaypoints,
   pausableNavigation = false,
   resolveBtXml,
@@ -375,6 +376,8 @@ export function useMissionRunner({
   const start = useCallback(() => {
     if (isRunningRef.current) return false;
     const spots = spotsRef.current;
+    const repetitions = Number.isInteger(repeatCount) && repeatCount >= 0 && repeatCount <= 999 ? repeatCount : 1;
+    const closesAtStart = spots.length > 2 && spots[0].id === spots[spots.length - 1].id;
     if (!spots.length) {
       emit("No route to run — connect waypoints in Design first");
       return false;
@@ -422,13 +425,19 @@ export function useMissionRunner({
             return;
           }
         }
-        let index = 0;
-        while (index < spotsRef.current.length) {
+        for (let iteration = 1; repetitions === 0 || iteration <= repetitions; iteration += 1) {
           if (controller.signal.aborted) return;
-          if (index > 0) dispatch({ type: "advance" });
-          const result = await runNavigationBatch(index, controller.signal);
-          if (!result.ok) return;
-          index = result.nextIndex;
+          if (iteration > 1) dispatch({ type: "repeat", iteration, skipStart: closesAtStart });
+          // The closing waypoint already ran its task at the end of the prior
+          // pass. Avoid executing that same task twice at the pass boundary.
+          let index = iteration > 1 && closesAtStart ? 1 : 0;
+          while (index < spots.length) {
+            if (controller.signal.aborted) return;
+            if (index > 0) dispatch({ type: "advance" });
+            const result = await runNavigationBatch(index, controller.signal);
+            if (!result.ok) return;
+            index = result.nextIndex;
+          }
         }
         dispatch({ type: "done" });
         emit("Mission complete");
@@ -458,7 +467,7 @@ export function useMissionRunner({
       }
     })();
     return true;
-  }, [emit, runNavigationBatch, stopEngagedBt]);
+  }, [emit, repeatCount, runNavigationBatch, stopEngagedBt]);
 
   const stop = useCallback(() => {
     const controller = abortRef.current;
@@ -505,6 +514,7 @@ export function useMissionRunner({
     pause, resume, paused, pausing, pauseFailed,
     status: state.status,
     phase: state.phase,
+    iteration: state.iteration,
     currentIndex: state.currentIndex,
     total: state.total,
     progress: state.progress,

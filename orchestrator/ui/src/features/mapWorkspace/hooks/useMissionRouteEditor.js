@@ -80,7 +80,7 @@ export default function useMissionRouteEditor({
     const requestedIds = Array.isArray(orderedIds) ? orderedIds : [];
     const validSpotIds = new Set(spots.map((spot) => spot.id));
     const validIds = requestedIds.filter((id, index) => (
-      validSpotIds.has(id) && requestedIds.indexOf(id) === index
+      validSpotIds.has(id) && requestedIds[index - 1] !== id
     ));
     const currentIds = routeView.treeSpots.map((spot) => spot.id);
     if (
@@ -104,7 +104,11 @@ export default function useMissionRouteEditor({
     const spot = spots.find((item) => item.id === spotId);
     if (!spot) return false;
     const currentIds = routeView.treeSpots.map((item) => item.id);
-    if (currentIds.includes(spotId)) {
+    if (routeView.closed && currentIds.includes(spotId)) {
+      onMessage("Open the route loop before adding another visit");
+      return false;
+    }
+    if (currentIds[currentIds.length - 1] === spotId) {
       onMessage(`${spot.label || spot.id} is already in the route`);
       return false;
     }
@@ -117,7 +121,7 @@ export default function useMissionRouteEditor({
     if (!setRouteOrder([...currentIds, spotId])) return false;
     onMessage(`${spot.label || spot.id} added to route`);
     return true;
-  }, [busy, onMessage, onSelectSpot, routeMode, routeView.treeSpots, setRouteOrder, spots]);
+  }, [busy, onMessage, onSelectSpot, routeMode, routeView.closed, routeView.treeSpots, setRouteOrder, spots]);
 
   const toggleMode = useCallback(() => {
     if (mutationLockRef.current || busy) return false;
@@ -170,9 +174,16 @@ export default function useMissionRouteEditor({
       return true;
     }
 
+    if (!routeView.closed && routeSourceId === routeIds[routeIds.length - 1]) {
+      if (setRouteOrder([...routeIds, spotId])) {
+        onMessage(`${spot.label || spot.id} added as another route visit`);
+        return true;
+      }
+    }
+
     onMessage(`${spot.label || spot.id} is already in the route`);
     return false;
-  }, [appendSpot, busy, markDirty, onMessage, onSelectSpot, routeMode, routeSourceId, routeView.closed, routeView.treeSpots, setFlowEdges, spots]);
+  }, [appendSpot, busy, markDirty, onMessage, onSelectSpot, routeMode, routeSourceId, routeView.closed, routeView.treeSpots, setFlowEdges, setRouteOrder, spots]);
 
   const handleMapClick = useCallback(() => {
     if (!routeMode) return false;
@@ -201,10 +212,10 @@ export default function useMissionRouteEditor({
     return true;
   }, [busy, markDirty, onMessage, routeMode, routeView.closed, routeView.treeSpots, setFlowEdges]);
 
-  const moveSpot = useCallback((spotId, direction) => {
+  const moveSpot = useCallback((routeIndex, direction) => {
     if (!routeMode || mutationLockRef.current || busy) return false;
     const currentIds = routeView.treeSpots.map((spot) => spot.id);
-    const index = currentIds.indexOf(spotId);
+    const index = Number.isInteger(routeIndex) ? routeIndex : currentIds.indexOf(routeIndex);
     const nextIndex = index + direction;
     if (index < 0 || nextIndex < 0 || nextIndex >= currentIds.length) return false;
     const nextIds = [...currentIds];
@@ -212,13 +223,14 @@ export default function useMissionRouteEditor({
     return setRouteOrder(nextIds);
   }, [busy, routeMode, routeView.treeSpots, setRouteOrder]);
 
-  const removeSpot = useCallback((spotId) => {
+  const removeSpot = useCallback((routeIndex) => {
     if (!routeMode || mutationLockRef.current || busy) return false;
     const currentIds = routeView.treeSpots.map((spot) => spot.id);
-    if (!currentIds.includes(spotId)) return false;
-    const spot = routeView.treeSpots.find((item) => item.id === spotId);
-    if (!setRouteOrder(currentIds.filter((id) => id !== spotId))) return false;
-    onMessage(`${spot?.label || spotId} removed from route`);
+    const index = Number.isInteger(routeIndex) ? routeIndex : currentIds.indexOf(routeIndex);
+    if (index < 0 || index >= currentIds.length) return false;
+    const spot = routeView.treeSpots[index];
+    if (!setRouteOrder(currentIds.filter((_, itemIndex) => itemIndex !== index))) return false;
+    onMessage(`${spot?.label || spot?.id} removed from route`);
     return true;
   }, [busy, onMessage, routeMode, routeView.treeSpots, setRouteOrder]);
 

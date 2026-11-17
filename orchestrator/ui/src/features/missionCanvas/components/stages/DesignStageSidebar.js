@@ -23,6 +23,7 @@ export default function DesignStageSidebar({
   designPanelBehaviorNodes,
   designPanelRouteClosed,
   designPanelRouteSpots,
+  routeRepeatCount = 1,
   designPanelSpots,
   editingSpotId,
   editingSpotLabel,
@@ -39,12 +40,22 @@ export default function DesignStageSidebar({
   onOpenMissionRouteLoop,
   onOpenWaypointBt,
   onRemoveRouteSpot,
+  onRouteRepeatCountChange,
   onSelectBehaviorNode,
   onSelectSpot,
   onStartRenameSpot,
   selectedBehaviorNodeId,
   selectedSpotId,
 }) {
+  const [repeatDraft, setRepeatDraft] = useState(String(routeRepeatCount > 1 ? routeRepeatCount : 2));
+  useEffect(() => {
+    setRepeatDraft(String(routeRepeatCount > 1 ? routeRepeatCount : 2));
+  }, [routeRepeatCount]);
+  const commitRepeatDraft = () => {
+    const value = Number(repeatDraft);
+    if (Number.isInteger(value) && value >= 2 && value <= 999) onRouteRepeatCountChange?.(value);
+    else setRepeatDraft(String(routeRepeatCount));
+  };
   return (
     <aside className="min-h-0 grid grid-rows-[minmax(0,1fr)_minmax(220px,0.7fr)] gap-4 overflow-hidden p-4">
       {/* Waypoints — LIST ONLY (Create moved to the map HUD) */}
@@ -128,7 +139,7 @@ export default function DesignStageSidebar({
         aria-label={missionRouteMode ? "Mission Route (editing on map)" : "Mission Route"}
         style={{ backgroundColor: "var(--mc-surface)", border: `1px solid ${missionRouteMode ? "var(--mc-accent)" : "var(--mc-border)"}`, borderRadius: 16, boxShadow: "var(--mc-shadow)", padding: 18 }}
       >
-        <div className="h-full min-h-0 grid grid-rows-[auto_minmax(0,1fr)] gap-2.5">
+        <div className="h-full min-h-0 grid grid-rows-[auto_auto_minmax(0,1fr)] gap-2.5">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-2 text-[13.5px] font-bold" style={{ color: missionRouteMode ? "var(--mc-accent-hover)" : "var(--mc-text)" }}>
               {missionRouteMode && (
@@ -156,6 +167,29 @@ export default function DesignStageSidebar({
               )}
             </div>
           </div>
+          <div className="grid gap-2">
+          <div className="flex items-center gap-2 text-xs">
+            <label htmlFor="mission-route-repeat" className="shrink-0">Repeat route</label>
+            <select id="mission-route-repeat" aria-label="Repeat route"
+              value={routeRepeatCount === 0 ? "forever" : routeRepeatCount === 1 ? "once" : "count"}
+              disabled={!designDocumentReady || !!busy}
+              onChange={(event) => onRouteRepeatCountChange?.(
+                event.currentTarget.value === "forever" ? 0 : event.currentTarget.value === "once" ? 1 : 2,
+              )}
+              className="h-7 px-2 min-w-0" style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-text)" }}>
+              <option value="once">Once</option>
+              <option value="count">Set count</option>
+              <option value="forever">Forever</option>
+            </select>
+            {routeRepeatCount > 1 && <input type="number" min="2" max="999" step="1"
+              aria-label="Route repeat count" value={repeatDraft}
+              disabled={!designDocumentReady || !!busy}
+              onChange={(event) => setRepeatDraft(event.currentTarget.value)}
+              onBlur={commitRepeatDraft}
+              onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+              className="h-7 w-16 px-2" style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-text)" }} />}
+          </div>
+          </div>
           <div className="min-h-0 overflow-auto pr-1">
             <div className="grid gap-0">
               {designPanelRouteSpots.map((spot, index) => {
@@ -163,7 +197,7 @@ export default function DesignStageSidebar({
                 const routeEnd = index === designPanelRouteSpots.length - 1;
                 const last = routeEnd && !designPanelRouteClosed;
                 return (
-                  <div key={spot.id}>
+                  <div key={spot.planVisit?.visit_id || `${spot.id}:${index}`}>
                     <div className="flex gap-3 items-stretch">
                       <div className="flex flex-col items-center" style={{ width: 26 }}>
                         <span className="h-[26px] w-[26px] shrink-0 rounded-full inline-flex items-center justify-center text-[11px] font-semibold font-mono" style={{ color: "var(--mc-accent-fg)", backgroundColor: "var(--mc-accent)" }}>{index + 1}</span>
@@ -183,11 +217,11 @@ export default function DesignStageSidebar({
                           <span className="block truncate text-[10px] font-mono" style={{ color: "var(--mc-text-subtle)" }}>{localBtPathForSpot(spot)}</span>
                         </button>
                         {missionRouteMode && <div className="flex items-center gap-1">
-                          <button type="button" aria-label={`Move ${spot.label || spot.id} up`} disabled={!!busy || index === 0} onClick={() => onMoveRouteSpot(spot.id, -1)} className="h-7 w-7 text-[12px] font-semibold disabled:opacity-40" style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-text-muted)" }}>↑</button>
-                          <button type="button" aria-label={`Move ${spot.label || spot.id} down`} disabled={!!busy || routeEnd} onClick={() => onMoveRouteSpot(spot.id, 1)} className="h-7 w-7 text-[12px] font-semibold disabled:opacity-40" style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-text-muted)" }}>↓</button>
+                          <button type="button" aria-label={`Move visit ${index + 1} up`} disabled={!!busy || index === 0} onClick={() => onMoveRouteSpot(index, -1)} className="h-7 w-7 text-[12px] font-semibold disabled:opacity-40" style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-text-muted)" }}>↑</button>
+                          <button type="button" aria-label={`Move visit ${index + 1} down`} disabled={!!busy || routeEnd} onClick={() => onMoveRouteSpot(index, 1)} className="h-7 w-7 text-[12px] font-semibold disabled:opacity-40" style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-text-muted)" }}>↓</button>
                           {/* Route membership only — deleting the spot
                               itself lives in the Waypoints panel. */}
-                          <button type="button" aria-label={`Remove ${spot.label || spot.id} from route`} title="Remove from route (waypoint stays)" disabled={!!busy} onClick={() => onRemoveRouteSpot(spot.id)}
+                          <button type="button" aria-label={`Remove visit ${index + 1} from route`} title="Remove this visit (waypoint stays)" disabled={!!busy} onClick={() => onRemoveRouteSpot(index)}
                             className="h-7 w-7 shrink-0 inline-flex items-center justify-center text-[13px] leading-none active:translate-y-px disabled:opacity-40"
                             style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-danger)" }}>
                             ×

@@ -665,3 +665,35 @@ test("Record cannot resume until failed pause cancellation is retried successful
   await act(async()=>{await h.view.result.current.stop();});
   await waitFor(()=>expect(h.view.result.current.isRunning).toBe(false));
 });
+
+test("repeats the complete route the configured number of times", async () => {
+  const h = makeHarness({ resolveBtXml: () => emptyBt, repeatCount: 3 });
+  act(() => { h.view.result.current.start(); });
+  await waitFor(() => expect(h.view.result.current.status).toBe(RunnerStatus.DONE));
+  expect(h.sendGoals).toHaveBeenCalledTimes(3);
+  expect(h.view.result.current.iteration).toBe(3);
+  expect(h.view.result.current.progress.map((entry) => entry.state))
+    .toEqual([WaypointState.SKIPPED, WaypointState.SKIPPED]);
+});
+
+test("does not run the closing waypoint twice between route passes", async () => {
+  const h = makeHarness({ orderedSpots: [SPOTS[0], SPOTS[1], SPOTS[0]],
+    resolveBtXml: () => emptyBt, repeatCount: 2 });
+  act(() => { h.view.result.current.start(); });
+  await waitFor(() => expect(h.view.result.current.status).toBe(RunnerStatus.DONE));
+  expect(h.sendGoals).toHaveBeenCalledTimes(2);
+  expect(h.sendGoal).toHaveBeenCalledTimes(1);
+});
+
+test("runs indefinitely until Stop cancels the current route", async () => {
+  const sendGoals = jest.fn().mockImplementationOnce(async () => ({ status: "SUCCEEDED" }))
+    .mockImplementation((goals, signal) => new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    }));
+  const h = makeHarness({ resolveBtXml: () => emptyBt, repeatCount: 0, sendGoals });
+  act(() => { h.view.result.current.start(); });
+  await waitFor(() => expect(h.view.result.current.iteration).toBeGreaterThan(1));
+  await act(async () => { await h.view.result.current.stop(); });
+  await waitFor(() => expect(h.view.result.current.status).toBe(RunnerStatus.CANCELLED));
+  expect(sendGoals).toHaveBeenCalled();
+});

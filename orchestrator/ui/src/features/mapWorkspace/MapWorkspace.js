@@ -122,6 +122,7 @@ export default function MapWorkspace({
     btFiles: runMissionBtFiles,
     flowNodes: runMissionFlowNodes,
     flowEdges: runMissionFlowEdges,
+    routeRepeatCount: runRouteRepeatCount,
     revision: runMissionRevision,
     missionId: runMissionId,
     invalid: runMapSnapshotInvalid,
@@ -175,7 +176,9 @@ export default function MapWorkspace({
     sendMissionGoal, navGoalPose, navGoalStatus, navGoalDriving, handleSendNavGoal,
     invalidateNavGoal, stopMissionBt, missionRunnerFlags, missionRunner,
   } = useWorkspaceMissionRunner({
-    workspace, runSpots, runMissionBtFiles, callService, running, btNodeIsUp, runRouteView, btStatusRef, btStatusHistoryRef, ensureMissionBtActive, releaseMissionBt, taskDisplayMessage
+    workspace, runSpots, runMissionBtFiles, callService, running, btNodeIsUp, runRouteView,
+    routeRepeatCount: runRouteRepeatCount, btStatusRef, btStatusHistoryRef,
+    ensureMissionBtActive, releaseMissionBt, taskDisplayMessage
   });
 
   const { autonomyOperation, recordAuthoringLock, collectObservations, recordMissionStartRef,

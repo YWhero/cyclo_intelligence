@@ -131,6 +131,7 @@ export function initialRunnerState(spots = []) {
     phase: RunnerPhase.NONE,
     reason: "",
     total: spots.length,
+    iteration: 1,
     activeIndices: [],
     progress: spots.map((spot) => ({
       id: spot.id,
@@ -166,10 +167,23 @@ export function missionRunnerReducer(state, action) {
         ...state,
         status: RunnerStatus.STARTING,
         currentIndex: -1,
+        iteration: 1,
         phase: RunnerPhase.NONE,
         reason: "",
         activeIndices: [],
         progress: state.progress.map((entry) => ({ ...entry, state: WaypointState.PENDING })),
+      };
+    case "repeat":
+      return {
+        ...state,
+        status: RunnerStatus.ADVANCING,
+        currentIndex: -1,
+        iteration: action.iteration,
+        phase: RunnerPhase.NONE,
+        activeIndices: [],
+        progress: state.progress.map((entry, index) => ({ ...entry,
+          state: action.skipStart && index === 0 ? WaypointState.DONE : WaypointState.PENDING,
+        })),
       };
     case "navigate":
       {

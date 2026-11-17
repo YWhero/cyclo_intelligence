@@ -50,6 +50,7 @@ export function emptyRunMissionSnapshot({
     btFiles: {},
     flowNodes: [],
     flowEdges: [],
+    routeRepeatCount: 1,
     invalid: true,
   };
 }
@@ -155,6 +156,10 @@ export default function useRunMissionSnapshot({
         btFiles,
         flowNodes: flow.nodes,
         flowEdges: flow.edges,
+routeRepeatCount: Number.isInteger(mission.metadata?.route_repeat_count)
+  && mission.metadata.route_repeat_count >= 0
+  && mission.metadata.route_repeat_count <= 999
+  ? mission.metadata.route_repeat_count : 1,
         invalid: false,
       };
       snapshotRef.current = committedSnapshot;

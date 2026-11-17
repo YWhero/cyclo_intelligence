@@ -165,6 +165,15 @@ export default function useDesignEditingControllers({
     workspace, design, commitLoadedDesign, resetNewDesignDocument, designVisibleSpots, applySavedCanonicalSpots, runCommand, isWaypointTaskFileBusy
   });
 
+  const handleRouteRepeatCountChange = useCallback((value) => {
+    if (!designDocumentReady || busy) return;
+    const count = Number(value);
+    if (!Number.isInteger(count) || count < 0 || count > 999) return;
+    if ((design.missionMetadata?.route_repeat_count ?? 1) === count) return;
+    markDesignDirty();
+    applyMissionMetadata((current) => ({ ...current, route_repeat_count: count }));
+  }, [applyMissionMetadata, busy, design.missionMetadata, designDocumentReady, markDesignDirty]);
+
   const {
     cancelPendingDesignLocalization,
     handleSelectSpot,
@@ -210,6 +219,7 @@ export default function useDesignEditingControllers({
     cancelPendingDesignLocalization, handleSelectSpot, missionRouteMode, missionRouteSourceId,
     handleToggleMissionRouteMode, handleMissionRouteSpotClick, handleMissionRouteMapClick,
     handleClearMissionRoute, handleOpenMissionRouteLoop, handleMoveRouteSpot, handleRemoveRouteSpot,
+    handleRouteRepeatCountChange,
     resetMissionRouteEditing, renderedRouteView, designPanelRouteSpots, designPanelRouteClosed,
     createDesignWaypointOnMap, importDesignWaypoint, handleMoveSpot, handleStartRenameSpot,
     handleCancelSpotRename, handleCommitSpotRename, handleDeleteSpot, handleOpenWaypointBt,
