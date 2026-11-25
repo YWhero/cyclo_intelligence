@@ -90,8 +90,8 @@ prepare_host_mounts() {
     local huggingface_real
 
     if [ -n "${CYCLO_WORKSPACE_DIR:-}" ] || [ -n "${CYCLO_HUGGINGFACE_DIR:-}" ]; then
-        echo "[container.sh] Warning: CYCLO_WORKSPACE_DIR and CYCLO_HUGGINGFACE_DIR are ignored." >&2
-        echo "[container.sh] Compose always mounts docker/workspace and docker/huggingface." >&2
+        echo "[container.sh] CYCLO_WORKSPACE_DIR and CYCLO_HUGGINGFACE_DIR apply only to services that reference them in Compose." >&2
+        echo "[container.sh] Default host directories: docker/workspace and docker/huggingface." >&2
     fi
 
     ensure_host_dir "$workspace_dir"
@@ -139,6 +139,19 @@ container_workspace_source() {
 }
 
 expected_workspace_source() {
+    local service="$1"
+    local source
+    if [ "$service" = "$GROOT_SERVICE" ]; then
+        source=$($COMPOSE config --format json "$service" 2>/dev/null | python3 -c '
+import json, sys
+service = json.load(sys.stdin)["services"][sys.argv[1]]
+print(next((m["source"] for m in service.get("volumes", []) if m["target"] == "/workspace"), ""))
+' "$service" 2>/dev/null) || source=""
+        if [ -n "$source" ]; then
+            canonical_path "$source"
+            return
+        fi
+    fi
     canonical_path "${SCRIPT_DIR}/workspace"
 }
 
@@ -175,7 +188,7 @@ remove_stale_policy_container() {
         docker rm -f "$container" >/dev/null || true
         return 0
     fi
-    expected_workspace="$(expected_workspace_source)"
+    expected_workspace="$(expected_workspace_source "$service")"
     if [ -n "$current_id" ] && ! paths_equal "$current_workspace" "$expected_workspace"; then
         echo "[container.sh] Removing stale $container (/workspace mounted from $current_workspace, expected $expected_workspace). It will be recreated on next start."
         docker rm -f "$container" >/dev/null || true

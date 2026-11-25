@@ -408,8 +408,8 @@ services:
           create_host_path: false
       - /dev:/dev
       - /dev/shm:/dev/shm
-      - ./workspace:/workspace
-      - ./huggingface:/root/.cache/huggingface
+      - ${CYCLO_WORKSPACE_DIR:-./workspace}:/workspace
+      - ${CYCLO_HUGGINGFACE_DIR:-./huggingface}:/root/.cache/huggingface
       # User-visible GR00T models live under /workspace/model/groot.
       # Live-edit SDKs (mounted read-only so the container can't mutate
       # the host tree accidentally).

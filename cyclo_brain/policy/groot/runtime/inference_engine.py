@@ -379,7 +379,7 @@ class GR00TInference:
                 return {
                     "success": True,
                     "message": "GR00T inference restarted (policy cached)",
-                    "action_keys": list(self.policy_info["action"]),
+                    "action_keys": self.robot_info.get("action_keys", self.policy_info["action"]),
                 }
 
             if self.policy is not None:
@@ -439,7 +439,7 @@ class GR00TInference:
             return {
                 "success": True,
                 "message": "GR00T inference started",
-                "action_keys": list(self.policy_info["action"]),
+                "action_keys": self.robot_info.get("action_keys", self.policy_info["action"]),
             }
         except Exception as e:
             # Failed loads must not leave a partially initialized policy active.
@@ -819,6 +819,12 @@ class GR00TInference:
             if cfg.get("rotation_deg", 0) != 0
         }
 
+        # The SH5 tactile checkpoint uses side-first names for limbs.
+        # Preserve the checkpoint order when handing chunks to the robot runtime.
+        limb_aliases = {
+            "left_arm": "arm_left", "right_arm": "arm_right",
+            "left_hand": "hand_left", "right_hand": "hand_right",
+        } if self.robot_info.get("tactile_states") else {}
         joints = {}
         for group in self.robot.joint_group_names:
             if "follower" not in group:
@@ -826,7 +832,16 @@ class GR00TInference:
             modality_key = group.removeprefix("follower_")
             if modality_key in self.policy_info["state"]:
                 joints[modality_key] = group
+        for key, robot_key in limb_aliases.items():
+            group = f"follower_{robot_key}"
+            if key in self.policy_info["state"] and group in self.robot.joint_group_names:
+                joints.setdefault(key, group)
         self.robot_info["joints"] = joints
+
+        self.robot_info["action_keys"] = [
+            limb_aliases[key] if key in limb_aliases and key not in self.robot.action_keys else key
+            for key in self.policy_info["action"]
+        ]
 
         # Sensor-backed state modalities. Training runs have used both
         # ``mobile`` and ``odometry`` for the same 3-dim base velocity slice,
@@ -870,8 +885,9 @@ class GR00TInference:
                     f"State '{key}' expects {expected} values; robot provides {width}"
                 )
 
-        for key in self.policy_info["action"]:
-            robot_key = self.robot._resolve_action_key(key)
+        action_keys = self.policy_info["action"]
+        for key, robot_key in zip(action_keys, self.robot_info.get("action_keys", action_keys)):
+            robot_key = self.robot._resolve_action_key(robot_key)
             cfg = self.robot._action_groups.get(robot_key)
             if cfg is None:
                 raise RuntimeError(f"Missing robot action mapping: {key}")
