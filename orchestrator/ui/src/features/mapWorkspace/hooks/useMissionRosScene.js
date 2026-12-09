@@ -280,7 +280,7 @@ export default function useMissionRosScene({
   );
   const { topicData: scanData } = useNavigationRosTopic(
     needsScan ? "/scan" : null,
-    ROS2_WS_FAST_TOPIC_OPTIONS,
+    { throttleMs: 200 },
   );
   const { topicData: slamPoseData } = useNavigationRosTopic(
     needsMappingPose ? "/pose" : null,

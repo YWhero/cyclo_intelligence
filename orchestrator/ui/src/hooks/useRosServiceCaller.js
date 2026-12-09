@@ -16,12 +16,12 @@
 
 import { useCallback, useRef, useEffect } from 'react';
 import { shallowEqual, useSelector } from 'react-redux';
-import ROSLIB from 'roslib';
 import PageType from '../constants/pageType';
 import TaskCommand from '../constants/taskCommand';
 import TrainingCommand from '../constants/trainingCommand';
 import EditDatasetCommand from '../constants/commands';
-import rosConnectionManager from '../utils/rosConnectionManager';
+import rosConnectionManager from '../utils/controlRosConnectionManager';
+import callRosService from '../utils/callRosService';
 import { DEFAULT_PATHS } from '../constants/paths';
 import { readBtNodeCatalog } from '../utils/btCatalogClient';
 import {
@@ -178,58 +178,7 @@ export function useRosServiceCaller() {
           throw new Error('ROS connection is not available or not connected');
         }
 
-        return new Promise((resolve, reject) => {
-          const req = new ROSLIB.ServiceRequest(request);
-          const serviceCallId = `call_service:${serviceName}:${++ros.idCounter}`;
-          let settled = false;
-          let serviceTimeout;
-
-          const finish = (handler) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(serviceTimeout);
-            handler();
-          };
-
-          // Set a local guard only for finite-timeout calls. Long recording
-          // saves pass timeout=0 through rosbridge so the service response can
-          // arrive whenever the storage backend actually finishes.
-          if (timeoutMs > 0) {
-            serviceTimeout = setTimeout(() => {
-              finish(() => reject(new Error(`Service call timeout for ${serviceName}`)));
-            }, timeoutMs + 5000);
-          }
-
-          ros.once(serviceCallId, (message) => {
-            if (message.result !== undefined && message.result === false) {
-              finish(() => {
-                const error = message.values;
-                console.error('Service call failed:', error);
-                reject(
-                  new Error(`Service call failed for ${serviceName}: ${error.message || error}`)
-                );
-              });
-              return;
-            }
-
-            finish(() => {
-              const result = typeof ROSLIB.ServiceResponse === 'function'
-                ? new ROSLIB.ServiceResponse(message.values)
-                : (message.values || {});
-              console.log('Service call successful:', result);
-              resolve(result);
-            });
-          });
-
-          ros.callOnConnection({
-            op: 'call_service',
-            id: serviceCallId,
-            service: serviceName,
-            type: serviceType,
-            args: req,
-            timeout: timeoutMs > 0 ? timeoutMs / 1000 : 0,
-          });
-        });
+        return callRosService(ros, serviceName, serviceType, request, timeoutMs);
       } catch (error) {
         console.error('Failed to establish ROS connection for service call:', error);
         throw new Error(

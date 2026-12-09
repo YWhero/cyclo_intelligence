@@ -30,7 +30,7 @@ export default function useBtRuntimeSubscription({ rosbridgeUrl, isActive, dispa
       try {
         const ROSLIB = (await import('roslib')).default;
         if (disposed) return;
-        const { default: rosConnectionManager } = await import('../../../utils/rosConnectionManager');
+        const { default: rosConnectionManager } = await import('../../../utils/controlRosConnectionManager');
         if (disposed) return;
         const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
         if (disposed) return;

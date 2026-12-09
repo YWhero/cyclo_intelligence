@@ -30,6 +30,7 @@ import TrainingPage from './pages/TrainingPage';
 import EditDatasetPage from './pages/EditDatasetPage';
 import { useRosTopicSubscription } from './hooks/useRosTopicSubscription';
 import rosConnectionManager from './utils/rosConnectionManager';
+import controlRosConnectionManager from './utils/controlRosConnectionManager';
 import { useDispatch, useSelector } from 'react-redux';
 import { moveToPage, persistCurrentPage } from './features/ui/uiSlice';
 import { persistRobotType } from './features/tasks/taskSlice';
@@ -133,6 +134,7 @@ function App() {
     return () => {
       console.log('App unmounting, cleaning up global ROS connection');
       rosConnectionManager.disconnect();
+      controlRosConnectionManager.disconnect();
     };
   }, []);
 

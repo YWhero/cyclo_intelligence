@@ -4,6 +4,7 @@ import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import ROSLIB from 'roslib';
 import rosConnectionManager from '../utils/rosConnectionManager';
+import controlRosConnectionManager from '../utils/controlRosConnectionManager';
 import {
   applyNavigationGridEnvelope,
   navigationGridWebSocketUrl,
@@ -121,7 +122,7 @@ test('delivers each BT status event before React batches topic state', async () 
   });
   const onMessage = jest.fn();
   let receive;
-  const connection = jest.spyOn(rosConnectionManager, 'getConnection').mockResolvedValue({ isConnected: true });
+  const connection = jest.spyOn(controlRosConnectionManager, 'getConnection').mockResolvedValue({ isConnected: true });
   const topic = jest.spyOn(ROSLIB, 'Topic').mockImplementation(function MockTopic() {
     this.subscribe = callback => { receive = callback; };
     this.unsubscribe = jest.fn();
@@ -149,7 +150,7 @@ test('delivers each BT status event before React batches topic state', async () 
   const { EventEmitter } = require('events');
   const first = new EventEmitter();
   const second = new EventEmitter();
-  const connections = jest.spyOn(rosConnectionManager, 'getConnection')
+  const connections = jest.spyOn(controlRosConnectionManager, 'getConnection')
     .mockResolvedValueOnce(first).mockResolvedValue(second);
   const subscriptions = [];
   const topic = jest.spyOn(ROSLIB, 'Topic').mockImplementation(function MockTopic() {
@@ -190,7 +191,7 @@ test('delivers each BT status event before React batches topic state', async () 
   const ros = new ROSLIB.Ros();
   ros.isConnected = true;
   ros.socket = { send: jest.fn() };
-  const connection = jest.spyOn(rosConnectionManager, 'getConnection').mockResolvedValue(ros);
+  const connection = jest.spyOn(name.startsWith('/bt/') ? controlRosConnectionManager : rosConnectionManager, 'getConnection').mockResolvedValue(ros);
   const store = configureStore({ reducer: () => ({ ros: { rosbridgeUrl: 'ws://localhost:7090' } }) });
   let view;
   try {

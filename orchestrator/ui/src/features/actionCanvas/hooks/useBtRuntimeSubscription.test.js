@@ -37,7 +37,7 @@ jest.mock('roslib', () => ({
   default: { Topic: function Topic(...args) { return mockTopic(...args); } },
 }));
 
-jest.mock('../../../utils/rosConnectionManager', () => ({
+jest.mock('../../../utils/controlRosConnectionManager', () => ({
   __esModule: true,
   default: { getConnection: (...args) => mockGetConnection(...args) },
 }));

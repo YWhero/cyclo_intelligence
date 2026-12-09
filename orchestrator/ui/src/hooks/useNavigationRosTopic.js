@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import ROSLIB from 'roslib';
 import rosConnectionManager from '../utils/rosConnectionManager';
+import controlRosConnectionManager from '../utils/controlRosConnectionManager';
 
 const TOPIC_TYPES = {
   '/arm_hand/joint_states': 'sensor_msgs/msg/JointState',
@@ -182,7 +183,9 @@ export function useNavigationRosTopic(topic, options = {}) {
     const subscribe = async () => {
       setStatus('connecting');
       try {
-        const ros = await rosConnectionManager.getConnection(rosbridgeUrl);
+        const manager = topic === '/bt/status' || topic === '/bt/active_nodes'
+          ? controlRosConnectionManager : rosConnectionManager;
+        const ros = await manager.getConnection(rosbridgeUrl);
         if (!mounted) return;
         connection = ros;
         ros.on?.('close', retryConnection);

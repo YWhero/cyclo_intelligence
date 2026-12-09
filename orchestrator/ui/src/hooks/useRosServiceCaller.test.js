@@ -8,9 +8,9 @@ import { act, renderHook } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import taskReducer from '../features/tasks/taskSlice';
-import rosConnectionManager from '../utils/rosConnectionManager';
+import rosConnectionManager from '../utils/controlRosConnectionManager';
 
-jest.mock('../utils/rosConnectionManager', () => ({
+jest.mock('../utils/controlRosConnectionManager', () => ({
   __esModule: true, default: { getConnection: jest.fn() },
 }));
 
