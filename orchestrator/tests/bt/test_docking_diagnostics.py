@@ -3,8 +3,19 @@ import json
 import numpy as np
 import pytest
 from orchestrator.bt.docking.vision import MarkerDetector
-from orchestrator.bt.docking.diagnostics import DockDiagnostics
+from orchestrator.bt.docking.diagnostics import DockDiagnostics, feedback_problem
 from orchestrator.bt.docking.core import DockConfig
+
+
+def test_feedback_failure_identifies_missing_camera_without_blame_on_healthy_motion_sensors():
+    assert feedback_problem(None, None, object(), object(), [11929.5, .021, .001]) == (
+        'image: never received; CameraInfo: never received')
+
+
+def test_feedback_failure_distinguishes_stale_data_from_missing_data():
+    assert feedback_problem(object(), object(), object(), None, [1.25, .02, 9999]) == (
+        'image: last received 1.250s ago (limit 0.500s); odometry: never received')
+    assert feedback_problem(object(), object(), object(), object(), [.1, .02, .01]) == ''
 
 
 def test_detection_failure_categories():

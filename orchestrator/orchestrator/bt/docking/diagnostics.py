@@ -11,6 +11,19 @@ import uuid
 import cv2
 
 
+def feedback_problem(frame, info, scan, odom, ages):
+    """Name unavailable inputs; a zero receipt time means never received, not old data."""
+    problems = []
+    for name, message, age in zip(
+            ('image', 'CameraInfo', 'scan', 'odometry'),
+            (frame, info, scan, odom), (ages[0], None, ages[1], ages[2])):
+        if message is None:
+            problems.append(f'{name}: never received')
+        elif age is not None and age > .5:
+            problems.append(f'{name}: last received {age:.3f}s ago (limit 0.500s)')
+    return '; '.join(problems)
+
+
 class DockDiagnostics:
     def __init__(self, marker_id, config, image_mode, root=None):
         self.marker_id = marker_id

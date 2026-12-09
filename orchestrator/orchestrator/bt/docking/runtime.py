@@ -20,7 +20,7 @@ from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
 from .rectification import DockRectifier
-from .diagnostics import DockDiagnostics
+from .diagnostics import DockDiagnostics, feedback_problem
 from .core import dock_error, velocity, obstacle_in_motion
 from .vision import MarkerDetector, transform_pose
 
@@ -44,6 +44,7 @@ class DockRuntime:
         self.diagnostics = DockDiagnostics(marker_id, config, image_mode)
         self.diagnostics.context.update(marker_size_m=marker_size, image_topic=image_topic,
                                         camera_info_topic=camera_info_topic, base_frame=base_frame,
+                                        scan_topic=scan_topic, odom_topic=odom_topic,
                                         footprint_profile=footprint_profile, camera_profile=camera_profile)
         self.bridge = CvBridge()
         self.lock = threading.RLock()
@@ -248,8 +249,9 @@ class DockRuntime:
                 try:
                     if self.node.count_publishers('/navigate_to_pose/_action/status') and not self.nav_received:
                         raise ValueError('Waiting for latched Navigation status')
-                    if frame is None or info is None or scan is None or odom is None or max(ages) > .5:
-                        raise ValueError('Waiting for fresh image, CameraInfo, scan and odometry')
+                    problem = feedback_problem(frame, info, scan, odom, ages)
+                    if problem:
+                        raise ValueError('Waiting for fresh docking feedback: ' + problem)
                     if not self.source_fresh(odom.header.stamp):
                         raise ValueError('Odometry timestamp is stale')
                     key = (frame.header.stamp.sec,frame.header.stamp.nanosec)
