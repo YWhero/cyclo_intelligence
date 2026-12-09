@@ -1,4 +1,4 @@
-"""Read-only Task Engine ROS discovery, independent of rosapi and s6 process state."""
+"""Read-only Task Engine discovery and confirmation without browser rosbridge."""
 import logging
 import threading
 
@@ -17,9 +17,8 @@ class ReadinessUnavailable(RuntimeError):
 class BTReadiness:
     """One lazy private ROS context/node shared by concurrent readiness polls.
 
-    service_is_ready reads the local DDS graph; no executor, service invocation,
-    or wait_for_service call is needed. Discovery can be false briefly after
-    process startup, and the caller must still await its real catalog response.
+    Ordinary polls only inspect discovery. Activation additionally confirms a
+    catalog response using a private executor, serialized with polls and cleanup.
     """
     def __init__(self, services=DEFAULT_SERVICES):
         self.services = tuple(dict.fromkeys(services))
@@ -27,6 +26,7 @@ class BTReadiness:
             raise ValueError('Unsupported Task Engine readiness service')
         self._lock = threading.Lock()
         self._context = self._node = None
+        self._executor = None
         self._clients = {}
         self._closed = False
 
@@ -48,7 +48,31 @@ class BTReadiness:
         return {'ready': False, 'services': {name: False for name in self.services},
                 'missing_services': list(self.services), 'reason': reason}
 
-    def status(self):
+    def _confirm_catalog(self):
+        from interfaces.srv import GetNodeCatalog
+        from rclpy.executors import SingleThreadedExecutor
+
+        if self._executor is None:
+            self._executor = SingleThreadedExecutor(context=self._context)
+            self._executor.add_node(self._node)
+        client = self._clients['/bt/nodes/catalog']
+        future = client.call_async(GetNodeCatalog.Request())
+        try:
+            self._executor.spin_until_future_complete(future, timeout_sec=1.0)
+            if not future.done():
+                return 'Task Engine catalog response timed out after 1 second'
+            response = future.result()
+            if response is None or response.success is not True:
+                detail = getattr(response, 'message', '')
+                return f'Task Engine catalog confirmation failed: {detail}' if detail else 'Task Engine catalog confirmation failed'
+            return None
+        finally:
+            # A late reply must not accumulate pending requests across retries.
+            client.remove_pending_request(future)
+            if not future.done():
+                future.cancel()
+
+    def status(self, confirm=False):
         with self._lock:
             if self._closed:
                 raise ReadinessUnavailable('Task Engine readiness probe is shutting down')
@@ -57,19 +81,25 @@ class BTReadiness:
                 if not self._context.ok():
                     raise RuntimeError('ROS context is unavailable')
                 services = {name: bool(client.service_is_ready()) for name, client in self._clients.items()}
+                confirmation_error = self._confirm_catalog() if confirm and all(services.values()) else None
             except Exception as exc:
                 # Discard partial/disconnected clients; the next poll can retry.
                 self._disconnect()
                 raise ReadinessUnavailable(
                     f'Task Engine ROS readiness check failed ({type(exc).__name__}): {exc}') from exc
             missing = [name for name, ready in services.items() if not ready]
-            return {'ready': not missing, 'services': services, 'missing_services': missing,
-                    'reason': f'Waiting for Task Engine ROS services: {", ".join(missing)}' if missing else None}
+            return {'ready': not missing and confirmation_error is None,
+                    'services': services, 'missing_services': missing,
+                    'reason': f'Waiting for Task Engine ROS services: {", ".join(missing)}' if missing else confirmation_error}
 
     def _disconnect(self):
         node, context = self._node, self._context
         self._node = self._context = None
         self._clients = {}
+        executor, self._executor = self._executor, None
+        if executor is not None:
+            try: executor.shutdown(timeout_sec=0)
+            except Exception: logger.exception('Could not stop Task Engine readiness executor')
         if node is not None:
             try: node.destroy_node()
             except Exception: logger.exception('Could not destroy Task Engine readiness node')
@@ -87,9 +117,9 @@ def create_router(probe):
     router = APIRouter(prefix='/bt', tags=['behavior-trees'])
 
     @router.get('/readiness')
-    def readiness():
+    def readiness(confirm: bool = False):
         try:
-            return probe.status()
+            return probe.status(confirm=confirm)
         except ReadinessUnavailable as exc:
             return JSONResponse(status_code=503, content=probe.unavailable(str(exc)))
 

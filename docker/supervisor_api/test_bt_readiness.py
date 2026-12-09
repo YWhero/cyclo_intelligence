@@ -1,4 +1,4 @@
-"""Task Engine readiness is discovery only: no ROS service is ever invoked."""
+"""Discovery polls are passive; activation confirms only the read-only catalog."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,10 +25,13 @@ def ros(monkeypatch):
     node_factory = Mock(return_value=node)
     monkeypatch.setitem(sys.modules, 'rclpy.context', SimpleNamespace(Context=context_factory))
     monkeypatch.setitem(sys.modules, 'rclpy.node', SimpleNamespace(Node=node_factory))
-    monkeypatch.setitem(sys.modules, 'interfaces.srv', SimpleNamespace(GetNodeCatalog=object(), LoadAndRunTree=object()))
+    monkeypatch.setitem(sys.modules, 'interfaces.srv', SimpleNamespace(GetNodeCatalog=SimpleNamespace(Request=Mock()), LoadAndRunTree=object()))
+    executor = Mock()
+    executor_factory = Mock(return_value=executor)
+    monkeypatch.setitem(sys.modules, 'rclpy.executors', SimpleNamespace(SingleThreadedExecutor=executor_factory))
     monkeypatch.setitem(sys.modules, 'std_srvs.srv', SimpleNamespace(SetBool=object()))
     return SimpleNamespace(clients=clients, context=context, context_factory=context_factory,
-                           node=node, node_factory=node_factory)
+                           node=node, node_factory=node_factory, executor=executor, executor_factory=executor_factory)
 
 
 def http(probe):
@@ -199,5 +202,91 @@ def test_http_readiness_is_read_only_and_missing_services_are_not_server_errors(
         for name in DEFAULT_SERVICES: ros.clients[name].service_is_ready.return_value = True
         response = client.get('/bt/readiness')
         assert response.status_code == 200 and response.json()['ready'] is True
+    finally:
+        probe.close()
+
+
+def test_confirmation_waits_for_discovery_without_calling_missing_services(ros):
+    probe = BTReadiness()
+    try:
+        response = http(probe).get('/bt/readiness?confirm=true')
+        assert response.status_code == 200 and response.json()['ready'] is False
+        ros.executor_factory.assert_not_called()
+        for client in ros.clients.values(): client.call_async.assert_not_called()
+    finally:
+        probe.close()
+
+
+def test_confirmation_uses_private_executor_and_only_read_only_catalog(ros):
+    probe = BTReadiness()
+    for client in ros.clients.values(): client.service_is_ready.return_value = True
+    catalog = ros.clients['/bt/nodes/catalog']
+    future = catalog.call_async.return_value
+    future.done.return_value = True
+    future.result.return_value = SimpleNamespace(success=True)
+    try:
+        for _ in range(2):
+            assert http(probe).get('/bt/readiness?confirm=true').json()['ready'] is True
+        ros.executor_factory.assert_called_once_with(context=ros.context)
+        ros.executor.add_node.assert_called_once_with(ros.node)
+        ros.executor.spin_until_future_complete.assert_called_with(future, timeout_sec=1.0)
+        assert catalog.remove_pending_request.call_count == 2
+        future.cancel.assert_not_called()
+        for name, client in ros.clients.items():
+            if name != '/bt/nodes/catalog': client.call_async.assert_not_called()
+    finally:
+        probe.close()
+    ros.executor.shutdown.assert_called_once_with(timeout_sec=0)
+
+
+@pytest.mark.parametrize('result', [None, SimpleNamespace(success=False)])
+def test_negative_catalog_confirmation_fails_closed(ros, result):
+    probe = BTReadiness()
+    for client in ros.clients.values(): client.service_is_ready.return_value = True
+    future = ros.clients['/bt/nodes/catalog'].call_async.return_value
+    future.done.return_value = True
+    future.result.return_value = result
+    try:
+        status = probe.status(confirm=True)
+        assert status['ready'] is False
+        assert status['missing_services'] == []
+        assert status['reason'] == 'Task Engine catalog confirmation failed'
+    finally:
+        probe.close()
+
+
+def test_catalog_timeout_cleans_pending_request_and_next_attempt_recovers(ros):
+    probe = BTReadiness()
+    for client in ros.clients.values(): client.service_is_ready.return_value = True
+    catalog = ros.clients['/bt/nodes/catalog']
+    future = catalog.call_async.return_value
+    future.done.return_value = False
+    try:
+        status = http(probe).get('/bt/readiness?confirm=true').json()
+        assert status['ready'] is False
+        assert status['reason'] == 'Task Engine catalog response timed out after 1 second'
+        future.result.assert_not_called()
+        catalog.remove_pending_request.assert_called_once_with(future)
+        future.cancel.assert_called_once()
+        future.done.return_value = True
+        future.result.return_value = SimpleNamespace(success=True)
+        assert probe.status(confirm=True)['ready'] is True
+        ros.executor_factory.assert_called_once()
+    finally:
+        probe.close()
+
+
+def test_catalog_exception_reports_failure_and_releases_executor(ros):
+    probe = BTReadiness()
+    for client in ros.clients.values(): client.service_is_ready.return_value = True
+    ros.executor.spin_until_future_complete.side_effect = RuntimeError('transport disconnected')
+    try:
+        response = http(probe).get('/bt/readiness?confirm=true')
+        assert response.status_code == 503
+        assert response.json()['ready'] is False
+        assert 'transport disconnected' in response.json()['reason']
+        ros.clients['/bt/nodes/catalog'].remove_pending_request.assert_called_once()
+        ros.executor.shutdown.assert_called_once()
+        ros.node.destroy_node.assert_called_once()
     finally:
         probe.close()

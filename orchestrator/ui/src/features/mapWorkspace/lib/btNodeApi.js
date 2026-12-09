@@ -44,7 +44,7 @@ export async function requestSupervisorApi(path, init) {
   const response = await fetch(`${SUPERVISOR_API_BASE}${path}`, init);
   const data = await readJsonResponse(response);
   if (!response.ok || data.ok === false) {
-    throw new Error(data.detail || data.message || `Request failed (${response.status})`);
+    throw new Error(data.detail || data.reason || data.message || `Request failed (${response.status})`);
   }
   return data;
 }
@@ -54,8 +54,9 @@ export function getBtNodeServiceStatus() {
 }
 
 // Process state is separate from ROS discovery readiness. This never starts BT.
-export function getBtNodeReadiness() {
-  return requestSupervisorApi("/bt/readiness");
+export function getBtNodeReadiness({ confirm = false } = {}) {
+  return requestSupervisorApi(confirm ? "/bt/readiness?confirm=true" : "/bt/readiness",
+    confirm ? { signal: AbortSignal.timeout(3000) } : undefined);
 }
 
 // The supervisor validates the robot type against shared.robot_configs.schema

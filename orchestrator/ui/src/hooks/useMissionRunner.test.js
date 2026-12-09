@@ -758,3 +758,20 @@ test("three-item delivery infers both pick/place once, then right pick/place onc
   expect(h.callService).toHaveBeenCalledTimes(4);
   expect(deliveryGoalProgress(plan, h.view.result.current.progress)[0].completed).toBe(3);
 });
+
+test("preserves the activation failure reason and releases the engine without navigating", async () => {
+  const reason = "Task Engine catalog response timed out after 1 second";
+  const ensureBtActive = jest.fn().mockRejectedValue(new Error(reason));
+  const releaseBt = jest.fn().mockResolvedValue(undefined);
+  const h = makeHarness({
+    getFlags: () => ({ navRunning: true, btNodeIsUp: false }),
+    ensureBtActive,
+    releaseBt,
+  });
+  act(() => { h.view.result.current.start(); });
+  await waitFor(() => expect(h.view.result.current.status).toBe(RunnerStatus.FAILED));
+  expect(h.view.result.current.reason).toBe(reason);
+  expect(h.sendGoal).not.toHaveBeenCalled();
+  expect(h.callService).not.toHaveBeenCalled();
+  await waitFor(() => expect(releaseBt).toHaveBeenCalledTimes(1));
+});

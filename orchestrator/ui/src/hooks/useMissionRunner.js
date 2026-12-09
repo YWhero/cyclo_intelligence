@@ -425,14 +425,16 @@ export function useMissionRunner({
         if (needsBt && ensureBtActiveRef.current) {
           emit(flags.btNodeIsUp ? "Checking Task Engine" : "Activating Task Engine");
           let activated = false;
+          let activationReason = "Task Engine failed to activate";
           try {
             activated = !!(await ensureBtActiveRef.current());
-          } catch {
+          } catch (error) {
             activated = false;
+            activationReason = taskDisplayMessage(error?.message) || activationReason;
           }
           if (controller.signal.aborted) return;
           if (!activated) {
-            dispatch({ type: "fail", reason: "Task Engine failed to activate", index: -1 });
+            dispatch({ type: "fail", reason: activationReason, index: -1 });
             return;
           }
         }

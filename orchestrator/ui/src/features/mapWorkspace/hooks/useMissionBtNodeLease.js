@@ -31,9 +31,8 @@ const BT_NODE_STATUS_POLL_MS = 5000;
 // service. Calling an absent service as a probe produces rosbridge errors.
 const BT_NODE_ACTIVATION_POLL_MS = 500;
 
-const BT_NODE_ACTIVATION_POLL_ATTEMPTS = 10;
-
-const BT_NODE_READY_PROBE_TIMEOUT_MS = 1000;
+// Cold starts can exceed five seconds even when ROS is healthy.
+const BT_NODE_ACTIVATION_POLL_ATTEMPTS = 30;
 
 function taskDisplayMessage(value) {
   return formatTaskDisplayMessage(value, "Waypoint Task");
@@ -55,7 +54,6 @@ function delay(ms) {
  * paths, and an unmount cleanup could race a later owner.
  */
 export default function useMissionBtNodeLease({
-  callService,
   needsBtTopics,
   onMessage,
 }) {
@@ -117,21 +115,16 @@ export default function useMissionBtNodeLease({
         return "unknown";
       }
     };
+    let readinessReason = "Task Engine process did not become ready";
     const servicesAreReady = async () => {
       try {
-        const readiness = await getBtNodeReadiness();
-        if (readiness?.ready !== true) return false;
-        // /bt/nodes/catalog is created after /bt/load_and_run in bt_node's
-        // constructor. A successful response is therefore a readiness barrier
-        // for the mutating service used immediately after navigation arrives.
-        const result = await callService(
-          "/bt/nodes/catalog",
-          "interfaces/srv/GetNodeCatalog",
-          {},
-          BT_NODE_READY_PROBE_TIMEOUT_MS,
-        );
-        return result?.success === true;
-      } catch {
+        // Confirm the catalog in the API's private ROS context. Browser topic
+        // traffic can saturate rosbridge and drop otherwise successful replies.
+        const readiness = await getBtNodeReadiness({ confirm: true });
+        readinessReason = readiness?.reason || "Task Engine readiness was not confirmed";
+        return readiness?.ready === true;
+      } catch (error) {
+        readinessReason = taskDisplayMessage(error.message) || "Task Engine readiness request failed";
         return false;
       }
     };
@@ -143,25 +136,22 @@ export default function useMissionBtNodeLease({
       if (initialState === "up") {
         const executionStatus = String(btStatusRef.current || "").trim().toLowerCase();
         if (executionStatus === "running" || executionStatus === "stopping") {
-          onMessage(
+          throw new Error(
             "Task Engine is already running another task. Stop it before running this mission.",
           );
-          return false;
         }
         if (!["stopped", "completed", "failed"].includes(executionStatus)) {
           // Failing closed is intentional: /bt/load_and_run replaces the
           // current tree, so an unknown status must not be treated as idle.
-          onMessage(
+          throw new Error(
             "Unable to verify that the Task Engine is idle. Wait for its status and try again.",
           );
-          return false;
         }
       }
       if (initialState !== "up" && initialState !== "down") {
-        onMessage(
+        throw new Error(
           "Unable to verify the Task Engine state. Try again after its status is available.",
         );
-        return false;
       }
       if (initialState === "down") {
         await setBtNodeServiceActive(true);
@@ -171,14 +161,15 @@ export default function useMissionBtNodeLease({
         if ((await readState()) === "up" && await servicesAreReady()) return true;
         await delay(BT_NODE_ACTIVATION_POLL_MS);
       }
-      onMessage("Task Engine ROS services did not become ready. Check the Task Engine logs and try again.");
-      return false;
-    } catch {
-      return false;
+      throw new Error(readinessReason);
+    } catch (error) {
+      const reason = taskDisplayMessage(error.message) || "Task Engine activation failed";
+      onMessage(reason);
+      throw new Error(reason);
     } finally {
       setBtNodeBusy("");
     }
-  }, [callService, onMessage]);
+  }, [onMessage]);
 
   const releaseMissionBt = useCallback(async () => {
     const release = (async () => {

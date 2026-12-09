@@ -83,16 +83,12 @@ test("borrows an idle node and does not stop it when the lease is released", asy
 
   let ready;
   await act(async () => {
-    ready = await view.result.current.ensureMissionBtActive();
+    ready = await view.result.current.ensureMissionBtActive().catch(() => false);
   });
 
   expect(ready).toBe(true);
-  expect(callService).toHaveBeenCalledWith(
-    "/bt/nodes/catalog",
-    "interfaces/srv/GetNodeCatalog",
-    {},
-    1000,
-  );
+  expect(getBtNodeReadiness).toHaveBeenCalledWith({ confirm: true });
+  expect(callService).not.toHaveBeenCalled();
   expect(setBtNodeServiceActive).not.toHaveBeenCalled();
 
   await act(async () => {
@@ -111,7 +107,7 @@ test.each(["running", "stopping"])(
 
     let ready;
     await act(async () => {
-      ready = await view.result.current.ensureMissionBtActive();
+      ready = await view.result.current.ensureMissionBtActive().catch(() => false);
     });
 
     expect(ready).toBe(false);
@@ -129,7 +125,7 @@ test("fails closed when a borrowed node has no recognized idle execution status"
 
   let ready;
   await act(async () => {
-    ready = await view.result.current.ensureMissionBtActive();
+    ready = await view.result.current.ensureMissionBtActive().catch(() => false);
   });
 
   expect(ready).toBe(false);
@@ -145,7 +141,7 @@ test("rejects activation when the supervisor state cannot be verified", async ()
 
   let ready;
   await act(async () => {
-    ready = await view.result.current.ensureMissionBtActive();
+    ready = await view.result.current.ensureMissionBtActive().catch(() => false);
   });
 
   expect(ready).toBe(false);
@@ -164,7 +160,7 @@ test("starts a down node, waits for ROS readiness, and stops the owned node", as
 
   let ready;
   await act(async () => {
-    ready = await view.result.current.ensureMissionBtActive();
+    ready = await view.result.current.ensureMissionBtActive().catch(() => false);
   });
 
   expect(ready).toBe(true);
@@ -182,7 +178,7 @@ test("starts a down node, waits for ROS readiness, and stops the owned node", as
 
 test("requires both an up process and a successful ROS readiness probe", async () => {
   getBtNodeServiceStatus.mockResolvedValue({ state: "up", raw: "up" });
-  callService.mockResolvedValue({ success: false });
+  getBtNodeReadiness.mockResolvedValue({ ready: false, reason: "Catalog unavailable" });
   const timeout = jest.spyOn(window, "setTimeout").mockImplementation((callback) => {
     callback();
     return 1;
@@ -191,12 +187,13 @@ test("requires both an up process and a successful ROS readiness probe", async (
 
   let ready;
   await act(async () => {
-    ready = await view.result.current.ensureMissionBtActive();
+    ready = await view.result.current.ensureMissionBtActive().catch(() => false);
   });
 
   expect(ready).toBe(false);
-  expect(callService).toHaveBeenCalledTimes(10);
-  expect(timeout).toHaveBeenCalledTimes(10);
+  expect(getBtNodeReadiness).toHaveBeenCalledTimes(30);
+  expect(callService).not.toHaveBeenCalled();
+  expect(timeout).toHaveBeenCalledTimes(30);
   expect(setBtNodeServiceActive).not.toHaveBeenCalled();
 });
 
@@ -363,14 +360,10 @@ test("does not call an absent catalog service while ROS discovery is pending", a
   getBtNodeServiceStatus.mockResolvedValue({ state: "up", raw: "up" });
   getBtNodeReadiness.mockResolvedValueOnce({ ready: false }).mockResolvedValueOnce({ ready: false }).mockResolvedValue({ ready: true });
   jest.spyOn(window, "setTimeout").mockImplementation(callback => { callback(); return 1; });
-  callService.mockImplementation(async () => {
-    expect(getBtNodeReadiness).toHaveBeenCalledTimes(3);
-    return { success: true };
-  });
   const view = renderLease();
   await act(async () => expect(await view.result.current.ensureMissionBtActive()).toBe(true));
   expect(getBtNodeReadiness).toHaveBeenCalledTimes(3);
-  expect(callService).toHaveBeenCalledTimes(1);
+  expect(callService).not.toHaveBeenCalled();
   expect(setBtNodeServiceActive).not.toHaveBeenCalled();
 });
 
@@ -381,10 +374,10 @@ test.each(["not discovered", "discovery unavailable", "invalid response"])(
     else getBtNodeReadiness.mockResolvedValue(condition === "not discovered" ? { ready: false } : {});
     jest.spyOn(window, "setTimeout").mockImplementation(callback => { callback(); return 1; });
     const view = renderLease();
-    await act(async () => expect(await view.result.current.ensureMissionBtActive()).toBe(false));
-    expect(getBtNodeReadiness).toHaveBeenCalledTimes(10);
+    await act(async () => await expect(view.result.current.ensureMissionBtActive()).rejects.toThrow());
+    expect(getBtNodeReadiness).toHaveBeenCalledTimes(30);
     expect(callService).not.toHaveBeenCalled();
-    expect(onMessage).toHaveBeenCalledWith("Task Engine ROS services did not become ready. Check the Task Engine logs and try again.");
+    expect(onMessage).toHaveBeenCalledWith(condition === "discovery unavailable" ? "readiness unavailable" : "Task Engine readiness was not confirmed");
   },
 );
 
@@ -394,7 +387,7 @@ test("a node started here still releases after discovery readiness times out", a
   jest.spyOn(window, "setTimeout").mockImplementation(callback => { callback(); return 1; });
   const view = renderLease();
   await act(async () => {
-    expect(await view.result.current.ensureMissionBtActive()).toBe(false);
+    await expect(view.result.current.ensureMissionBtActive()).rejects.toThrow();
     await view.result.current.releaseMissionBt();
   });
   expect(setBtNodeServiceActive.mock.calls.map(([active]) => active)).toEqual([true, false]);
@@ -402,13 +395,39 @@ test("a node started here still releases after discovery readiness times out", a
 });
 
 
-test.each([undefined, null, {}, { success: false }])("rejects an invalid catalog confirmation %p after discovery", async response => {
+test("preserves the API failure reason after confirmation retries", async () => {
   getBtNodeServiceStatus.mockResolvedValue({ state: "up", raw: "up" });
-  getBtNodeReadiness.mockResolvedValue({ ready: true });
-  callService.mockResolvedValue(response);
+  const reason = "Task Engine catalog response timed out after 1 second";
+  getBtNodeReadiness.mockResolvedValue({ ready: false, reason });
   jest.spyOn(window, "setTimeout").mockImplementation(callback => { callback(); return 1; });
   const view = renderLease();
-  await act(async () => expect(await view.result.current.ensureMissionBtActive()).toBe(false));
-  expect(callService).toHaveBeenCalledTimes(10);
-  expect(onMessage).toHaveBeenCalledWith("Task Engine ROS services did not become ready. Check the Task Engine logs and try again.");
+  await act(async () => {
+    await expect(view.result.current.ensureMissionBtActive()).rejects.toThrow(reason);
+  });
+  expect(getBtNodeReadiness).toHaveBeenCalledTimes(30);
+  expect(callService).not.toHaveBeenCalled();
+  expect(onMessage).toHaveBeenCalledWith(reason);
+});
+
+test("preserves a supervisor start failure", async () => {
+  getBtNodeServiceStatus.mockResolvedValue({ state: "down" });
+  setBtNodeServiceActive.mockRejectedValue(new Error("Robot preparation is running"));
+  const view = renderLease();
+  await act(async () => {
+    await expect(view.result.current.ensureMissionBtActive()).rejects.toThrow("Robot preparation is running");
+  });
+  expect(getBtNodeReadiness).not.toHaveBeenCalled();
+  expect(onMessage).toHaveBeenCalledWith("Robot preparation is running");
+});
+
+test("allows a cold start that needs more than the old ten discovery polls", async () => {
+  getBtNodeServiceStatus.mockResolvedValueOnce({ state: "down" }).mockResolvedValue({ state: "up" });
+  let polls = 0;
+  getBtNodeReadiness.mockImplementation(async () => ({ ready: ++polls > 12 }));
+  jest.spyOn(window, "setTimeout").mockImplementation(callback => { callback(); return 1; });
+  const view = renderLease();
+  await act(async () => expect(await view.result.current.ensureMissionBtActive()).toBe(true));
+  expect(getBtNodeReadiness).toHaveBeenCalledTimes(13);
+  expect(setBtNodeServiceActive).toHaveBeenCalledWith(true);
+  expect(callService).not.toHaveBeenCalled();
 });
