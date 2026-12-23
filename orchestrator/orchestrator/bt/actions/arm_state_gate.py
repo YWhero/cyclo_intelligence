@@ -16,8 +16,11 @@
 #
 # Author: Seongwoo Kim
 
-"""BT action gate for arm joint targets and optional gripper events."""
+"""BT action gate for joint targets, gripper events or time-to-goal."""
 
+import json
+import math
+import threading
 import time
 from typing import TYPE_CHECKING
 
@@ -80,12 +83,80 @@ def _make_targets(side: str, joints, positions) -> list[tuple[str, float]]:
     return list(zip(joint_names, target_positions))
 
 
+class _TtgWindow:
+    """Measure a continuous hold using prediction timestamps across BT ticks."""
+
+    def __init__(self, delay, threshold, max_age):
+        self.started = time.time()
+        self.after = self.started + delay
+        self.threshold = threshold
+        self.max_age = max_age
+        self.unsupported = False
+        self.last_stamp = None
+        self.since = None
+        self.source = None
+        self.sequence = None
+        self.lock = threading.Lock()
+
+    def receive(self, msg):
+        with self.lock:
+            try:
+                sample = json.loads(msg.data)
+                if not isinstance(sample, dict):
+                    raise ValueError
+                stamp = sample['timestamp']
+                if (type(stamp) not in (float, int) or not math.isfinite(stamp)
+                        or stamp < self.started or not 0 <= time.time() - stamp <= self.max_age):
+                    raise ValueError
+                if self.last_stamp is not None and stamp <= self.last_stamp:
+                    return  # Replayed samples cannot extend the hold or fail a new task.
+                if sample.get('available') is False and sample.get('supported') is False:
+                    self.unsupported = True
+                    return
+                if (sample.get('available') is not True or stamp < self.after
+                        or sample.get('supported', True) is not True):
+                    raise ValueError
+                seconds = sample['seconds']
+                if (type(seconds) not in (float, int) or not math.isfinite(seconds)
+                        or seconds < 0):
+                    raise ValueError
+                model = sample.get('model_path', '')
+                instruction = sample.get('instruction', '')
+                if not isinstance(model, str) or not isinstance(instruction, str):
+                    raise ValueError
+                source = (model, instruction.strip())
+                sequence = sample.get('sequence')
+                if sequence is not None and (type(sequence) is not int or sequence < 0):
+                    raise ValueError
+            except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
+                self.since = None
+                return
+
+            if (self.last_stamp is None or source != self.source
+                    or stamp - self.last_stamp > self.max_age
+                    or (self.sequence is not None and sequence != self.sequence + 1)):
+                self.since = None
+            self.source, self.last_stamp, self.sequence = source, stamp, sequence
+            if seconds > self.threshold:
+                self.since = None
+            elif self.since is None:
+                self.since = stamp
+
+    def satisfied(self, hold):
+        if self.since is None:
+            return False
+        if not 0 <= time.time() - self.last_stamp <= self.max_age:
+            self.since = None
+            return False
+        return self.last_stamp - self.since >= hold
+
+
 class ArmStateGate(BaseAction):
     """Gate a behavior tree until selected arm state conditions are met.
 
     Optional gripper detection gates SUCCESS behind a closed-then-opened
-    sequence per selected gripper. This node only observes /joint_states; it
-    never publishes trajectory commands.
+    sequence per selected gripper. In TTG mode, observe /groot/ttg instead
+    of /joint_states. A failed TTG gate asks the tree to pause inference.
     """
 
     def __init__(
@@ -104,8 +175,35 @@ class ArmStateGate(BaseAction):
         gripper_open_value: float = 0.0,
         gripper_threshold: float = 0.05,
         timeout_sec: float = 0.0,
+        condition_mode: str = 'joint_pose',
+        ttg_threshold_sec: float = 1.0,
+        start_delay_sec: float = 0.0,
+        hold_sec: float = 0.5,
+        feedback_timeout_sec: float = 3.0,
     ):
         super().__init__(node, name='ArmStateGate')
+        self.condition_mode = str(condition_mode).strip().lower()
+        self.timeout_sec = float(timeout_sec)
+        self._start_time = None
+        if self.condition_mode == 'ttg':
+            self.ttg_threshold_sec = float(ttg_threshold_sec)
+            self.start_delay_sec = float(start_delay_sec)
+            self.hold_sec = float(hold_sec)
+            self.feedback_timeout_sec = float(feedback_timeout_sec)
+            for key in ('ttg_threshold_sec', 'start_delay_sec', 'hold_sec',
+                        'feedback_timeout_sec', 'timeout_sec'):
+                value = getattr(self, key)
+                if not math.isfinite(value) or value < 0:
+                    raise ValueError(f'ArmStateGate: invalid {key}')
+            if self.feedback_timeout_sec == 0:
+                raise ValueError('ArmStateGate: feedback_timeout_sec must be positive')
+            if 0 < self.timeout_sec <= self.start_delay_sec + self.hold_sec:
+                raise ValueError('ArmStateGate: timeout_sec must exceed delay plus hold')
+            self._ttg_sub = None
+            self._ttg_window = None
+            return
+        if self.condition_mode != 'joint_pose':
+            raise ValueError(f'ArmStateGate: unknown condition_mode {condition_mode!r}')
 
         self.left_targets = _make_targets(
             'left', left_target_joints, left_target_positions,
@@ -127,7 +225,6 @@ class ArmStateGate(BaseAction):
         self.gripper_closed_value = float(gripper_closed_value)
         self.gripper_open_value = float(gripper_open_value)
         self.gripper_threshold = float(gripper_threshold)
-        self.timeout_sec = float(timeout_sec)
 
         qos_profile = QoSProfile(
             depth=QOS_QUEUE_DEPTH,
@@ -141,7 +238,6 @@ class ArmStateGate(BaseAction):
             qos_profile,
         )
 
-        self._start_time = None
         self._left_gripper_closed = False
         self._left_gripper_opened = False
         self._right_gripper_closed = False
@@ -211,7 +307,62 @@ class ArmStateGate(BaseAction):
             return False
         return time.monotonic() - self._start_time >= self.timeout_sec
 
+    def _unsubscribe_ttg(self):
+        if self._ttg_sub is not None:
+            self.node.destroy_subscription(self._ttg_sub)
+            self._ttg_sub = None
+        self._ttg_window = None
+
+    def _tick_ttg(self) -> NodeStatus:
+        if self.status != NodeStatus.RUNNING:
+            return self.status
+        if self._start_time is None:
+            from std_msgs.msg import String
+
+            self._start_time = time.monotonic()
+            # A fresh callback target also isolates late deliveries after reset.
+            self._ttg_window = _TtgWindow(
+                self.start_delay_sec, self.ttg_threshold_sec, self.feedback_timeout_sec,
+            )
+            self._ttg_sub = self.node.create_subscription(
+                String, '/groot/ttg', self._ttg_window.receive,
+                QoSProfile(depth=QOS_QUEUE_DEPTH, reliability=ReliabilityPolicy.RELIABLE),
+            )
+            self.log_info('Waiting for time-to-goal feedback on /groot/ttg')
+            return NodeStatus.RUNNING
+
+        window = self._ttg_window
+        elapsed = time.monotonic() - self._start_time - self.start_delay_sec
+        with window.lock:
+            if window.unsupported:
+                error = 'The loaded GR00T policy does not support TTG. Check the policy or gate.'
+            elif self._timed_out():
+                error = 'Timeout waiting for time-to-goal'
+            elif window.last_stamp is None and elapsed >= self.feedback_timeout_sec:
+                error = 'No valid /groot/ttg feedback. Check the policy and publisher.'
+            elif elapsed < 0 or not window.satisfied(self.hold_sec):
+                return NodeStatus.RUNNING
+            else:
+                error = None
+
+        self._unsubscribe_ttg()
+        if error:
+            self.log_error(error)
+            self.status = NodeStatus.FAILURE
+            # A failed Sequence skips the STOP action that follows this gate.
+            stop = getattr(self.node, 'request_inference_stop', None)
+            if callable(stop):
+                stop()
+            else:
+                self.log_warn('No inference stop handler on this node')
+        else:
+            self.log_info('Time-to-goal threshold reached')
+            self.status = NodeStatus.SUCCESS
+        return self.status
+
     def tick(self) -> NodeStatus:
+        if self.condition_mode == 'ttg':
+            return self._tick_ttg()
         if self._start_time is None:
             self._start_time = time.monotonic()
             self._missing_joints_warned.clear()
@@ -262,6 +413,9 @@ class ArmStateGate(BaseAction):
     def reset(self):
         super().reset()
         self._start_time = None
+        if self.condition_mode == 'ttg':
+            self._unsubscribe_ttg()
+            return
         self._left_gripper_closed = False
         self._left_gripper_opened = False
         self._right_gripper_closed = False

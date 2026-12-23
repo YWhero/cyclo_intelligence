@@ -325,7 +325,7 @@ class BehaviorTreeNode(Node):
                 self.tree_execution_mode = 'stopped'
                 if self.root is not None:
                     self.root.reset()
-                self._send_cleanup_command()
+                self.request_inference_stop()
                 self.get_logger().info('BT execution stopped via service')
             response.success = True
             response.message = 'BT stopped'
@@ -340,7 +340,7 @@ class BehaviorTreeNode(Node):
                 self.tree_execution_mode = 'stopped'
                 if self.root is not None:
                     self.root.reset()
-                self._send_cleanup_command()
+                self.request_inference_stop()
 
             # Load new tree from XML string
             self.root = self.tree_loader.load_tree_from_string(
@@ -401,7 +401,7 @@ class BehaviorTreeNode(Node):
         msg.data = self.tree_execution_mode
         self._status_pub.publish(msg)
 
-    def _send_cleanup_command(self):
+    def request_inference_stop(self):
         """Send STOP_INFERENCE to pause inference (model stays loaded)."""
         try:
             if not self._cleanup_client.service_is_ready():

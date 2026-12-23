@@ -17,14 +17,13 @@
 # Author: Seongwoo Kim
 
 import io
+import json
+from pathlib import Path
 import sys
 import threading
 import time
 import types
-from pathlib import Path
 from urllib.error import HTTPError
-
-import pytest
 
 
 class _QoSProfile:
@@ -45,6 +44,8 @@ def _install_ros_stubs():
     sensor_msgs_mod = types.ModuleType('sensor_msgs')
     sensor_msgs_msg_mod = types.ModuleType('sensor_msgs.msg')
     sensor_msgs_msg_mod.JointState = object
+    std_msgs_msg_mod = types.ModuleType('std_msgs.msg')
+    std_msgs_msg_mod.String = object
 
     trajectory_msgs_mod = types.ModuleType('trajectory_msgs')
     trajectory_msgs_msg_mod = types.ModuleType('trajectory_msgs.msg')
@@ -97,6 +98,7 @@ def _install_ros_stubs():
     sys.modules.setdefault('rclpy.qos', qos_mod)
     sys.modules.setdefault('sensor_msgs', sensor_msgs_mod)
     sys.modules.setdefault('sensor_msgs.msg', sensor_msgs_msg_mod)
+    sys.modules.setdefault('std_msgs.msg', std_msgs_msg_mod)
     sys.modules.setdefault('trajectory_msgs', trajectory_msgs_mod)
     sys.modules.setdefault('trajectory_msgs.msg', trajectory_msgs_msg_mod)
     sys.modules.setdefault('geometry_msgs', geometry_msgs_mod)
@@ -131,13 +133,14 @@ from orchestrator.bt.actions.joint_control import (  # noqa: E402
     _coerce_positions,
 )
 from orchestrator.bt.actions.send_command import SendCommand  # noqa: E402
-from shared.policy_catalog import _policy_root_candidates  # noqa: E402
 from orchestrator.bt.bt_core import NodeStatus  # noqa: E402
 from orchestrator.bt.node_registry import (  # noqa: E402
     _annotation_to_port_type,
 )
 from orchestrator.bt.node_registry import build_registry  # noqa: E402
 from orchestrator.bt.node_registry import catalog_payload  # noqa: E402
+import pytest  # noqa: E402
+from shared.policy_catalog import _policy_root_candidates  # noqa: E402
 
 
 class _DummyServiceClient:
@@ -1113,6 +1116,142 @@ def test_old_reset_job_does_not_stop_newer_backend_generation(monkeypatch):
     assert stop_count == 0
 
 
+@pytest.fixture
+def ttg_node(monkeypatch):
+    from orchestrator.bt.actions import arm_state_gate
+
+    class TtgNode(_DummyNode):
+        now = 100.
+        callback = None
+        stop_requests = 0
+
+        def request_inference_stop(self):
+            self.stop_requests += 1
+
+        def create_subscription(self, msg_type, topic, callback, qos):
+            assert topic == '/groot/ttg' and self.callback is None
+            self.callback = callback
+            return callback
+
+        def destroy_subscription(self, subscription):
+            assert subscription is self.callback
+            self.callback = None
+
+        def send(self, at, **fields):
+            self.now = at
+            data = {'available': True, 'timestamp': at, 'seconds': 1., **fields}
+            self.callback(types.SimpleNamespace(data=json.dumps(data)))
+
+    node = TtgNode()
+    monkeypatch.setattr(arm_state_gate, 'time', types.SimpleNamespace(
+        time=lambda: node.now, monotonic=lambda: node.now,
+    ))
+    return node
+
+
+@pytest.mark.parametrize('failure', ['unsupported', 'silent', 'deadline'])
+def test_ttg_failure_requests_one_stop_and_releases_subscription(ttg_node, failure):
+    gate = ArmStateGate(ttg_node, condition_mode='ttg', start_delay_sec=10,
+                        timeout_sec=15 if failure == 'deadline' else 0)
+    assert gate.tick() == NodeStatus.RUNNING
+    ttg_node.send(101., available=False, supported=False, timestamp=99.)
+    ttg_node.send(102., available=False)
+    assert gate.tick() == NodeStatus.RUNNING
+    if failure == 'unsupported':
+        ttg_node.send(103., available=False, supported=False)
+    elif failure == 'silent':
+        ttg_node.send(109.)  # A prediction before the delay cannot satisfy the deadline.
+        ttg_node.now = 112.9
+        assert gate.tick() == NodeStatus.RUNNING
+        ttg_node.now = 113.
+    else:
+        ttg_node.send(110., seconds=6.)
+        ttg_node.send(114.5)
+        ttg_node.send(115.)  # The deadline takes priority over a completed hold.
+    assert gate.tick() == NodeStatus.FAILURE
+    assert gate.tick() == NodeStatus.FAILURE  # Repeated ticks must not send another STOP.
+    assert ttg_node.callback is None and ttg_node.stop_requests == 1
+
+
+def test_ttg_xml_delay_hold_and_reset(ttg_node):
+    from orchestrator.bt.bt_nodes_loader import TreeLoader
+
+    gate = TreeLoader(ttg_node).load_tree_from_string("""
+        <root main_tree_to_execute="Main"><BehaviorTree ID="Main">
+          <ArmStateGate condition_mode="ttg" ttg_threshold_sec="4"
+              start_delay_sec="10" hold_sec="0.5" feedback_timeout_sec="3"
+              right_target_joints="unused" timeout_sec="0"/>
+        </BehaviorTree></root>""")
+    assert gate.tick() == NodeStatus.RUNNING
+    old_callback = ttg_node.callback
+    ttg_node.send(109.5)
+    ttg_node.send(110., seconds=4.)
+    ttg_node.send(110.5, timestamp=110.)
+    assert gate.tick() == NodeStatus.RUNNING
+    ttg_node.send(110.5, seconds=4.)
+    assert gate.tick() == NodeStatus.SUCCESS
+    gate.reset()
+    gate.tick()
+    ttg_node.send(121.)
+    old_callback(types.SimpleNamespace(
+        data='{"available":false,"supported":false,"timestamp":121}',
+    ))
+    assert gate.tick() == NodeStatus.RUNNING
+    gate.reset()
+    assert ttg_node.callback is None and ttg_node.stop_requests == 0
+
+
+@pytest.mark.parametrize('interruption', [
+    {'available': False}, {'seconds': True}, {'seconds': -1}, {'seconds': float('nan')},
+    {'seconds': 1.001}, {'timestamp': 105.}, {'timestamp': 96.}, {'instruction': 'left'},
+    {'model_path': 'new'}, {'sequence': 1}, None,
+])
+def test_ttg_interruptions_between_ticks_restart_hold(ttg_node, interruption):
+    gate = ArmStateGate(ttg_node, condition_mode='ttg', hold_sec=0.5)
+    gate.tick()
+    ttg_node.send(100.)
+    if interruption is None:
+        ttg_node.callback(types.SimpleNamespace(data='{bad json'))
+    else:
+        ttg_node.send(100.25, **interruption)
+    ttg_node.send(100.5, sequence=3)
+    assert gate.tick() == NodeStatus.RUNNING
+    ttg_node.send(101., sequence=4)
+    assert gate.tick() == NodeStatus.SUCCESS
+
+
+def test_ttg_stale_predictions_and_gaps_cannot_satisfy_hold(ttg_node):
+    gate = ArmStateGate(ttg_node, condition_mode='ttg', feedback_timeout_sec=1)
+    gate.tick()
+    ttg_node.send(100.)
+    ttg_node.send(102.)
+    assert gate.tick() == NodeStatus.RUNNING
+    ttg_node.send(102.5)
+    ttg_node.now = 104.
+    assert gate.tick() == NodeStatus.RUNNING
+
+
+def test_ttg_high_prediction_and_replayed_error_do_not_fail_gate(ttg_node):
+    gate = ArmStateGate(ttg_node, condition_mode='ttg', hold_sec=0)
+    gate.tick()
+    ttg_node.send(101., seconds=10)
+    ttg_node.send(103.5, available=False, supported=False, timestamp=100.5)
+    assert gate.tick() == NodeStatus.RUNNING
+    ttg_node.send(104., seconds=0)
+    assert gate.tick() == NodeStatus.SUCCESS
+    assert ttg_node.stop_requests == 0
+
+
+@pytest.mark.parametrize('params', [
+    {'condition_mode': 'unknown'}, {'ttg_threshold_sec': -1},
+    {'hold_sec': float('inf')}, {'feedback_timeout_sec': 0},
+    {'start_delay_sec': 3, 'timeout_sec': 3}, {'timeout_sec': -1},
+])
+def test_ttg_rejects_invalid_settings(ttg_node, params):
+    with pytest.raises(ValueError):
+        ArmStateGate(ttg_node, **{'condition_mode': 'ttg', **params})
+
+
 def test_arm_state_gate_succeeds_without_gripper_detection():
     action = _make_wait_action()
     action._joint_state_callback(_joint_state())
@@ -1207,6 +1346,10 @@ def test_arm_state_gate_catalog_entry_has_expected_ports():
     }
 
     assert catalog['ArmStateGate']['category'] == 'action'
+    assert ports['condition_mode']['default'] == 'joint_pose'
+    for key in ('ttg_threshold_sec', 'start_delay_sec', 'hold_sec',
+                'feedback_timeout_sec'):
+        assert ports[key]['type'] == 'number'
     assert ports['left_target_joints']['type'] == 'string'
     assert ports['left_target_positions']['type'] == 'string'
     assert ports['joint_threshold']['type'] == 'number'
