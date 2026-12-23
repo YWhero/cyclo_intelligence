@@ -71,6 +71,27 @@ function fieldControl(name) {
   );
 }
 
+test('switches legacy arm gates between joint and TTG controls without losing edits', () => {
+  const gate = catalogNode('ArmStateGate');
+  gate.data.params = { left_target_positions: '0.25', timeout_sec: '40' };
+  const onParamChange = jest.fn();
+  render(<BTParamPanel nodes={[gate]} selectedNodeId={gate.id} onParamChange={onParamChange} />);
+  const mode = fieldControl('condition_mode');
+  expect(mode.value).toBe('joint_pose');
+  expect(screen.queryByText('hold_sec')).toBeNull();
+  fireEvent.change(mode, { target: { value: 'ttg' } });
+  expect(onParamChange).toHaveBeenCalledWith(gate.id, 'condition_mode', 'ttg');
+  expect(screen.queryByText('left_target_joints')).toBeNull();
+  expect(fieldControl('timeout_sec').value).toBe('40');
+  for (const name of ['ttg_threshold_sec', 'start_delay_sec', 'hold_sec', 'feedback_timeout_sec']) {
+    expect(fieldControl(name).type).toBe('number');
+  }
+  fireEvent.change(fieldControl('hold_sec'), { target: { value: '0' } });
+  expect(onParamChange).toHaveBeenCalledWith(gate.id, 'hold_sec', '0');
+  fireEvent.change(mode, { target: { value: 'joint_pose' } });
+  expect(fieldControl('left_target_positions').value).toBe('0.25');
+});
+
 test('commits parameter drafts while typing instead of waiting for blur', () => {
   const onParamChange = jest.fn();
   render(

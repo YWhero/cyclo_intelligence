@@ -16,6 +16,19 @@
 
 export const FALLBACK_SCHEMA_VERSION = '1.0';
 
+const TTG_PORTS = [
+  { name: 'ttg_threshold_sec', type: 'number', default: '1.0' },
+  { name: 'start_delay_sec', type: 'number', default: '0.0' },
+  { name: 'hold_sec', type: 'number', default: '0.5' },
+  { name: 'feedback_timeout_sec', type: 'number', default: '3.0' },
+];
+export const TTG_FIELDS = new Set(TTG_PORTS.map((port) => port.name));
+
+export function isActiveGateField(mode, key) {
+  if (key === 'condition_mode' || key === 'timeout_sec') return true;
+  return mode === 'ttg' ? TTG_FIELDS.has(key) : !TTG_FIELDS.has(key);
+}
+
 export const FALLBACK_CATALOG = [
   {
     tag: 'Sequence',
@@ -76,6 +89,8 @@ export const FALLBACK_CATALOG = [
     tag: 'ArmStateGate',
     category: 'action',
     ports: [
+      { name: 'condition_mode', type: 'string', default: 'joint_pose' },
+      ...TTG_PORTS,
       { name: 'left_target_joints', type: 'string', default: '' },
       { name: 'left_target_positions', type: 'string', default: '' },
       { name: 'right_target_joints', type: 'string', default: '' },

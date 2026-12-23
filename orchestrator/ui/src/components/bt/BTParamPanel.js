@@ -20,13 +20,15 @@ import { MdClose, MdFolderOpen } from 'react-icons/md';
 import FileBrowserModal from '../FileBrowserModal';
 import { setSelectedNodeId } from '../../features/actionCanvas/actionCanvasSlice';
 import { DEFAULT_PATHS } from '../../constants/paths';
+import { findNodeMeta } from '../../constants/btNodeCatalog';
+import { isActiveGateField, TTG_FIELDS } from '../../constants/btNodeCatalogFallback';
 import { findPolicy, policyOptions, usePolicyCatalog } from '../../contexts/PolicyCatalogContext';
 
 const NUMBER_PARAMS = new Set([
   'duration', 'angle_deg', 'lift_position', 'control_hz', 'inference_hz',
   'chunk_align_window_s', 'max_iterations', 'joint_threshold',
   'gripper_closed_value', 'gripper_open_value', 'gripper_threshold',
-  'timeout_sec', 'action_steps',
+  'timeout_sec', 'action_steps', ...TTG_FIELDS,
 ]);
 
 const SG2_LEFT_JOINTS = [
@@ -114,6 +116,11 @@ function getTargetJointOptions(robotType, key) {
 // render directly under the field as a small gray hint.
 const HELP_TEXT = {
   max_iterations: '0 = loop forever',
+  ttg_threshold_sec: 'Requires a TTG-enabled policy. Predictions at or below this many seconds qualify.',
+  start_delay_sec: 'Ignore predictions during this initial delay.',
+  hold_sec: 'Require continuous low predictions for this long. Set 0 for one sample.',
+  feedback_timeout_sec: 'After the delay, missing the first prediction within this time fails the gate and requests a pause. Also limits sample age and gaps.',
+  timeout_sec: 'Overall time limit in seconds. Set 0 to disable this deadline.',
 };
 
 // Boolean params render as checkboxes.
@@ -138,7 +145,11 @@ function normalizeSendCommandTarget(target) {
     : 'INFERENCE';
 }
 
-function normalizeSendCommandParams(params, nodeType) {
+function normalizeNodeParams(params, nodeType) {
+  if (nodeType === 'ArmStateGate') {
+    // XML may contain only the active mode's ports, or predate TTG.
+    return { ...findNodeMeta(nodeType).params, ...params };
+  }
   const next = withJointSelectionDefaults(params, nodeType);
   if (nodeType !== 'SendCommand') return next;
 
@@ -161,6 +172,7 @@ const ENUM_PARAMS = {
 };
 
 function enumOptionsFor(nodeType, key, params) {
+  if (nodeType === 'ArmStateGate' && key === 'condition_mode') return ['joint_pose', 'ttg'];
   if (nodeType === 'SendCommand') {
     if (key === 'target') return SEND_COMMAND_TARGETS;
     if (key === 'command') {
@@ -269,7 +281,7 @@ export default function BTParamPanel({
   // Reset local state only when switching to a different node
   useEffect(() => {
     if (selectedNode) {
-      setLocalParams(normalizeSendCommandParams(
+      setLocalParams(normalizeNodeParams(
         selectedNode.data.params || {},
         selectedNode.data.nodeType,
       ));
@@ -283,7 +295,9 @@ export default function BTParamPanel({
   if (!selectedNode) return null;
 
   const { label, nodeType } = selectedNode.data;
-  const paramEntries = Object.entries(localParams);
+  const paramEntries = Object.entries(localParams).filter(([key]) =>
+    nodeType !== 'ArmStateGate' || isActiveGateField(localParams.condition_mode, key),
+  );
 
   const commitName = () => {
     if (suppressNextNameBlurRef.current) {
@@ -506,6 +520,7 @@ export default function BTParamPanel({
         <input
           type="number"
           step="any"
+          min={nodeType === 'ArmStateGate' && localParams.condition_mode === 'ttg' ? 0 : undefined}
           value={value}
           disabled={disabled}
           onChange={(e) => handleChange(key, e.target.value)}

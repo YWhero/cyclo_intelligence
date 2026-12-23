@@ -14,6 +14,8 @@
 //
 // Author: Seongwoo Kim
 
+import { isActiveGateField } from '../constants/btNodeCatalogFallback';
+
 const INDENT = '  ';
 const WRAP_THRESHOLD = 100;
 
@@ -91,6 +93,12 @@ function attrPairs(el) {
 }
 
 function paramsForXml(tag, params = {}) {
+  if (tag === 'ArmStateGate') {
+    return Object.fromEntries(Object.entries(params).filter(([key]) =>
+      isActiveGateField(params.condition_mode, key)
+        && !(key === 'condition_mode' && params.condition_mode === 'joint_pose'),
+    ));
+  }
   if (tag !== 'SendCommand') return params;
 
   const target = String(params.target || 'INFERENCE').trim().toUpperCase() === 'DOCKER'

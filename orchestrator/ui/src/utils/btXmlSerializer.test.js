@@ -52,6 +52,18 @@ function sampleGraph() {
 }
 
 describe('btXmlSerializer', () => {
+  it.each(['ttg', 'joint_pose'])('saves only active %s gate parameters', (condition_mode) => {
+    const joint = { left_target_joints: 'left', left_target_positions: '1.5' };
+    const ttg = { ttg_threshold_sec: '4', hold_sec: '0', start_delay_sec: '10', feedback_timeout_sec: '3' };
+    const params = { condition_mode, ...joint, ...ttg, timeout_sec: '60' };
+    const nodes = [{ id: 'g', type: 'btAction', data: { nodeType: 'ArmStateGate', params } }];
+    const xml = serializeFromGraph(nodes, [], new Map([['g', { tag: 'ArmStateGate', name: 'Gate', params }]]));
+    const parsed = [...parseBTXml(xml).nodeDataMap.values()][0].params;
+    expect(parsed).toEqual({
+      ...(condition_mode === 'ttg' ? { condition_mode, ...ttg } : joint), timeout_sec: '60',
+    });
+  });
+
   it.each([
     ['INFERENCE', 'LOAD', true],
     ['INFERENCE', 'RESUME', false],
