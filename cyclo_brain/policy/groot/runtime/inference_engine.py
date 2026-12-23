@@ -60,6 +60,22 @@ except Exception:  # pragma: no cover - helper is mounted in policy containers.
     sync_token_file = None
 
 
+def _ttg_frames(info) -> Optional[float]:
+    """Read one frame prediction from a TTG-enabled policy's batch of one."""
+    unit = info.get("time_to_goal_unit") if isinstance(info, dict) else None
+    if not isinstance(unit, str) or unit != "frames":
+        return None
+    try:
+        value = np.asarray(info.get("time_to_goal"))
+        if value.size == 1 and value.dtype.kind in "iuf":
+            frames = float(value.item())
+            if np.isfinite(frames) and frames >= 0:
+                return frames
+    except (TypeError, ValueError, OverflowError, RuntimeError):
+        pass  # Optional telemetry must never invalidate the action.
+    return None
+
+
 def _env_flag(name: str, default: bool = False) -> bool:
     value = os.environ.get(name)
     if value is None:
@@ -238,6 +254,7 @@ class GR00TInference:
         self.policy: Optional[Gr00tPolicy] = None
         self.robot: Optional[RobotClient] = None
         self._loaded_model_path: Optional[str] = None  # track cached policy path
+        self._ttg_enabled = None
         self._loaded_acceleration_mode: str = ACCELERATION_PYTORCH
         self._loaded_acceleration_engine_path: str = ""
         self.policy_info: dict = {
@@ -655,6 +672,8 @@ class GR00TInference:
 
     def init_policy_info(self) -> None:
         """Read video/state/action/language keys from the loaded policy."""
+        config = getattr(getattr(self.policy, "model", None), "config", None)
+        self._ttg_enabled = getattr(self.policy, "use_ttg", self._entry_value(config, "use_ttg"))
         mc = getattr(self.policy, "modality_configs", None)
         if mc is None:
             mc = self.policy.processor.get_modality_configs().get(
@@ -747,7 +766,20 @@ class GR00TInference:
             self.logger.info("Running GR00T inference...")
             action, info = self.policy.get_action(observation)
             self.logger.info("GR00T inference completed in %.3fs", time.monotonic() - t0)
-            return self.postprocess_action(action)
+            result = self.postprocess_action(action)
+            if not result["success"]:
+                return result
+            # Stock GR00T has no use_ttg flag and returns empty info. Honor
+            # custom policies that expose TTG solely through the output keys.
+            has_ttg_output = isinstance(info, dict) and "time_to_goal" in info
+            if self._ttg_enabled is False or (self._ttg_enabled is None and not has_ttg_output):
+                result["ttg"] = {"supported": False}
+            else:
+                self._ttg_enabled = True
+                frames = _ttg_frames(info)
+                if frames is not None:
+                    result["ttg"] = {"frames": frames, "model_path": self._loaded_model_path or ""}
+            return result
 
         except Exception as e:
             self.logger.error("Inference failed: %s", e, exc_info=True)

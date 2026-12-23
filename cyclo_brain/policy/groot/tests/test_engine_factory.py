@@ -84,6 +84,32 @@ class GR00TEngineFactoryTests(unittest.TestCase):
 
         self.assertIsInstance(engine, module.GR00TInference)
 
+    def test_ttg_support_and_frame_validation_preserve_actions(self):
+        engine = self.load_module().create_engine()
+        engine.robot, engine.preprocess = Mock(), Mock(return_value={})
+        action = {"arm": np.array([[[1., 2.], [3., 4.]]])}
+        request = types.SimpleNamespace(task_instruction="pick")
+        frames = {"time_to_goal": np.array([[120.]], np.float32), "time_to_goal_unit": "frames"}
+        for options, info, expected in [
+            ({}, {}, {"supported": False}),  # Stock GR00T
+            ({"use_ttg": False}, {}, {"supported": False}),
+            ({"use_ttg": True}, {}, None),  # Missing prediction from a capable policy
+            ({"model": types.SimpleNamespace(config={"use_ttg": True})}, {}, None),
+            ({}, frames, {"frames": 120., "model_path": ""}),
+            ({}, dict(frames, time_to_goal_unit="seconds"), None),
+            *[({}, dict(frames, time_to_goal=v), None) for v in ([1, 2], -1, True, "3", np.nan, np.inf)],
+        ]:
+            with self.subTest(options=options, info=info):
+                engine.policy = types.SimpleNamespace(
+                    modality_configs={"action": {"modality_keys": ["arm"]}},
+                    get_action=Mock(return_value=(action, info)), **options,
+                )
+                engine.init_policy_info()
+                result = engine.get_action_chunk(request)
+                self.assertTrue(result["success"], result)
+                np.testing.assert_array_equal(result["action_chunk"], [1., 2., 3., 4.])
+                self.assertEqual(result.get("ttg"), expected)
+
     def test_resume_uses_fresh_selected_snapshot_and_resets_without_reloading(self):
         from dataclasses import replace
         from inference_context.execution import ExecutionContext, ResetRecord
