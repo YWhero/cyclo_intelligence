@@ -126,6 +126,7 @@ class PolicyRuntime:
         self._services: list[Any] = []
         self._subscribers: list[Any] = []
         self._pose_status_publisher = None
+        self._ttg_publisher = None
         self._control_server = RuntimeControlServer(
             self._handle_control_request,
             os.environ.get(
@@ -154,7 +155,22 @@ class PolicyRuntime:
         self._monitor_thread.start()
         logger.info("Policy Runtime ready at /policy/inference_command")
         while not self._shutdown.is_set():
-            self._shutdown.wait(timeout=1.0)
+            sample = self._control_loop.take_ttg(timeout=0.25)
+            if sample is not None:
+                self._publish_ttg(sample)
+
+    def _publish_ttg(self, sample) -> None:
+        try:
+            if self._ttg_publisher is None:
+                self._ttg_publisher = ROS2Publisher(
+                    topic="/groot/ttg", msg_type="std_msgs/msg/String",
+                    msg_definition="string data\n", router_ip=self._router_ip,
+                    router_port=self._router_port, domain_id=self._domain_id,
+                    namespace=self._namespace, node_name="cyclo_policy_ttg",
+                )
+            self._ttg_publisher.publish(data=json.dumps(sample, allow_nan=False))
+        except Exception as exc:
+            logger.warning("Unable to publish GR00T time-to-goal: %s", exc)
 
     def shutdown(self) -> None:
         self._shutdown.set()
@@ -186,6 +202,8 @@ class PolicyRuntime:
         self._services.clear()
         if self._pose_status_publisher is not None:
             self._pose_status_publisher.close()
+        if self._ttg_publisher is not None:
+            self._ttg_publisher.close()
         self._saved_pose.close()
         self._control_loop.shutdown()
         self._workers.close()

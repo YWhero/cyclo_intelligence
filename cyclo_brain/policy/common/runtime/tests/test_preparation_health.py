@@ -1,6 +1,7 @@
 """Initial preparation stays under the same heartbeat/shutdown safety monitor."""
 
 import importlib.util
+import json
 import logging
 from pathlib import Path
 import sys
@@ -9,7 +10,9 @@ from unittest import mock
 
 import pytest
 
-from .test_control_loop import ControlLoop  # Establish the lightweight RobotClient stub.
+from .test_control_loop import ControlLoop, FakeProcessor, FakeRequester
+from engine_process.protocol import CMD_GET_ACTION, EngineCommandRequest
+from engine_process.worker import EngineWorker
 
 
 @pytest.fixture
@@ -24,6 +27,63 @@ def runtime_module():
     }):
         spec.loader.exec_module(module)
     return module
+
+
+def _action_response(runtime="groot", **fields):
+    engine = mock.Mock()
+    engine.get_action_chunk.return_value = {
+        "success": True, "chunk_size": 1, "action_dim": 1, "action_chunk": [1.], **fields,
+    }
+    return EngineWorker(engine, runtime_id=runtime).handle(EngineCommandRequest(CMD_GET_ACTION))
+
+
+@pytest.mark.parametrize("ttg, expected", [
+    ({"frames": 120., "model_path": "checkpoint"},
+     {"available": True, "seconds": 4., "dataset_fps": 30., "model_path": "checkpoint"}),
+    ({"supported": False}, {"available": False, "supported": False}),
+])
+def test_ttg_feedback_follows_accepted_actions(runtime_module, ttg, expected):
+    loop = ControlLoop(FakeRequester(_action_response(ttg=ttg)), inference_hz=30, control_hz=100)
+    loop._processor, loop._running = FakeProcessor(), True
+    runtime = runtime_module.PolicyRuntime.__new__(runtime_module.PolicyRuntime)
+    runtime._ttg_publisher = None
+    runtime._router_ip, runtime._router_port = "127.0.0.1", 7447
+    runtime._domain_id, runtime._namespace = 30, "/"
+    with mock.patch.object(runtime_module, "ROS2Publisher") as publisher:
+        for seq in (1, 2):  # Late subscribers also need the unsupported status.
+            loop._request_and_buffer("", loop._generation)
+            sample = loop.take_ttg(0)
+            assert sample["timestamp"] > 0 and sample["sequence"] == seq
+            assert expected.items() <= sample.items()
+            runtime._publish_ttg(sample)
+            assert json.loads(publisher.return_value.publish.call_args.kwargs["data"]) == sample
+        publisher.assert_called_once()
+        assert publisher.call_args.kwargs["topic"] == "/groot/ttg"
+        assert publisher.call_args.kwargs["msg_type"] == "std_msgs/msg/String"
+        loop.pause()
+        cleared = loop.take_ttg(0)
+        assert not cleared["available"] and cleared["sequence"] == 3
+        publisher.return_value.publish.side_effect = RuntimeError("transport offline")
+        runtime._publish_ttg(cleared)
+
+
+def test_ttg_preserves_other_worker_metadata():
+    assert _action_response("lerobot", ttg={"frames": 1.}).capabilities_json == "{}"
+    timed = _action_response(ttg={"frames": 1.}, observation_wait_s=0.25)
+    assert json.loads(timed.capabilities_json) == {"observation_wait_s": 0.25}
+
+
+def test_ttg_ignores_late_responses_after_instruction_change():
+    loop = ControlLoop(mock.Mock())
+    loop._processor, loop._running = FakeProcessor(), True
+
+    def change_instruction(instruction):
+        loop.set_task_instruction("left")
+        return _action_response(ttg={"supported": False})
+
+    loop._requester.get_action.side_effect = change_instruction
+    loop._request_and_buffer("", loop._generation)
+    assert loop.take_ttg(0) is None
 
 
 def test_heartbeat_subscriptions_supply_offline_message_definitions(runtime_module):
@@ -102,6 +162,7 @@ def test_shutdown_stops_preparation_before_closing_the_control_loop(runtime_modu
     runtime._remove_ready_marker = mock.Mock()
     runtime._saved_pose = mock.Mock()
     runtime._pose_status_publisher = mock.Mock()
+    runtime._ttg_publisher = None
     runtime.shutdown()
     assert calls.mock_calls.index(mock.call.handler.fail_safe("policy runtime shutting down")) < calls.mock_calls.index(mock.call.control.shutdown())
 
@@ -120,6 +181,7 @@ def test_shutdown_keeps_robot_io_until_hold_succeeds(runtime_module):
     runtime._workers = calls.workers
     runtime._saved_pose = calls.pose
     runtime._pose_status_publisher = calls.pose_publisher
+    runtime._ttg_publisher = calls.ttg_publisher
     runtime._remove_ready_marker = calls.remove_marker
     with mock.patch.object(runtime_module.time, "sleep"):
         runtime.shutdown()
@@ -129,6 +191,7 @@ def test_shutdown_keeps_robot_io_until_hold_succeeds(runtime_module):
     assert events.index(mock.call.remove_marker()) < holds[0]
     assert events.index(mock.call.subscriber.close()) > holds[-1]
     assert events.index(mock.call.control.shutdown()) > holds[-1]
+    calls.ttg_publisher.close.assert_called_once()
 
 
 def test_shutdown_refuses_worker_mutation(runtime_module):

@@ -237,6 +237,10 @@ class EngineWorker:
             capabilities_json=(encode_observation_wait(result["observation_wait_s"])
                                if "observation_wait_s" in result else "{}"),
         )
+        # GET_ACTION reuses this field for per-response metadata. Keep the
+        # negotiated observation timing schema exclusive to temporal policies.
+        if self._runtime_id == "groot" and "observation_wait_s" not in result and "ttg" in result:
+            response.capabilities_json = json.dumps({"ttg": result["ttg"]})
         if context is not None and (
             response.chunk_size <= 0 or response.action_dim <= 0
             or len(response.action_list) != response.chunk_size * response.action_dim

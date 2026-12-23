@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import sys
@@ -73,6 +74,29 @@ def normalize_action_request_mode(value: object) -> str:
     return ACTION_REQUEST_MODE_ASYNC
 
 
+def _ttg_sample(metadata, instruction, fps):
+    """Convert the optional frame count at the action rate, before resampling."""
+    if not metadata or metadata == "{}":
+        return None
+    try:
+        ttg = json.loads(metadata)["ttg"]
+        if not isinstance(ttg, dict):
+            return None
+        if ttg.get("supported") is False:
+            return {"available": False, "supported": False}
+        frames = ttg["frames"]
+        if type(frames) not in (int, float) or not math.isfinite(frames) or frames < 0:
+            return None
+        if not math.isfinite(fps) or fps <= 0 or not math.isfinite(frames / fps):
+            return None
+        return {
+            "available": True, "model_path": ttg.get("model_path", ""), "instruction": instruction,
+            "frames": frames, "dataset_fps": fps, "seconds": frames / fps,
+        }
+    except (KeyError, TypeError, ValueError, ArithmeticError, RecursionError):
+        return None  # Bad optional metadata must not invalidate an action.
+
+
 class ControlLoop:
     """Ticks RobotClient command publishing and refills action buffers."""
 
@@ -125,6 +149,10 @@ class ControlLoop:
         self._fault_pending = False
 
         self._lock = threading.RLock()
+        self._ttg_ready = threading.Condition(self._lock)
+        self._ttg_pending = None
+        self._ttg_active = False
+        self._ttg_sequence = 0
         self._robot: Optional[RobotClient] = None
         self._processor: Optional[ActionChunkProcessor] = None
         self._feedback = None
@@ -281,6 +309,7 @@ class ControlLoop:
 
     def deconfigure(self) -> None:
         with self._lock:
+            self._queue_ttg_locked(None)
             self._run_id += 1
             self._fault_pending = False
             self._handoff_revision = None
@@ -700,6 +729,8 @@ class ControlLoop:
             if self._feedback and instruction != self._task_instruction:
                 self._clear_plan_locked("instruction changed", self._feedback.phase)
                 self._generation += 1
+            elif instruction != self._task_instruction:
+                self._queue_ttg_locked(None)
             self._task_instruction = instruction
 
     def run_background(self) -> None:
@@ -880,6 +911,7 @@ class ControlLoop:
             logger.warning("get_action response rejected: %s", e)
             self._report_fault(f"get_action failed: {e}", generation=generation)
             return
+        ttg = _ttg_sample(getattr(response, "capabilities_json", ""), task_instruction, self._inference_hz)
         with self._lock:
             if (
                 generation == self._generation
@@ -932,6 +964,9 @@ class ControlLoop:
                         fault = None
                 if fault is not None:
                     produced = 0
+                self._queue_ttg_locked(
+                    ttg if produced > 0 and task_instruction == self._task_instruction else None
+                )
                 scheduled_start_text = (
                     "none"
                     if scheduled_start_delay_s is None
@@ -982,7 +1017,25 @@ class ControlLoop:
             run_id = getattr(self._fault_context, "run_id", None)
             return run_id is None or run_id == self._run_id
 
+    def _queue_ttg_locked(self, sample):
+        # The runtime publishes outside the control loop. A dropped sample
+        # leaves a sequence gap so the gate cannot count it towards a hold.
+        if sample is None and not self._ttg_active:
+            return
+        self._ttg_active = sample is not None
+        self._ttg_sequence += 1
+        self._ttg_pending = dict(sample or {"available": False},
+                                 sequence=self._ttg_sequence, timestamp=time.time())
+        self._ttg_ready.notify()
+
+    def take_ttg(self, timeout):
+        with self._ttg_ready:
+            self._ttg_ready.wait_for(lambda: self._ttg_pending is not None, timeout=timeout)
+            sample, self._ttg_pending = self._ttg_pending, None
+            return sample
+
     def _clear_plan_locked(self, reason, phase):
+        self._queue_ttg_locked(None)
         self._preparation_needed = self._initial_action_timeout_s is not None
         if self._step_schedule:
             self._step_schedule.reset()
