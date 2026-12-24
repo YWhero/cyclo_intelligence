@@ -1,0 +1,861 @@
+[2m2026-12-02T03:25:51.376240Z[0m [33m WARN[0m ThreadId(27) [2mzenoh::net::runtime::orchestrator[0m[2m:[0m Scouting delay elapsed before start conditions are met.
+/zed/zed_node:
+  ros__parameters:
+    ? ''
+    : zed_node:
+        left:
+          image_rect_color:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        left_gray:
+          image_rect_gray:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        left_raw:
+          image_raw_color:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        left_raw_gray:
+          image_raw_gray:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        rgb:
+          image_rect_color:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        rgb_gray:
+          image_rect_gray:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        rgb_raw:
+          image_raw_color:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        rgb_raw_gray:
+          image_raw_gray:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        right:
+          image_rect_color:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        right_gray:
+          image_rect_gray:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        right_raw:
+          image_raw_color:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        right_raw_gray:
+          image_raw_gray:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        stereo:
+          image_rect_color:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+        stereo_raw:
+          image_raw_color:
+            compressed:
+              format: jpeg
+              jpeg_quality: 95
+              png_level: 3
+              tiff:
+                res_unit: inch
+                xdpi: -1
+                ydpi: -1
+            compressedDepth:
+              depth_max: 10.0
+              depth_quantization: 100.0
+              format: png
+              png_level: 3
+            depth_max: 10.0
+            depth_quantization: 100.0
+            format: jpeg
+            jpeg_quality: 95
+            keyframe_frequency: 64
+            optimize_for: true
+            png_level: 3
+            quality: 31
+            target_bitrate: 800000
+            theora:
+              keyframe_frequency: 64
+              optimize_for: true
+              quality: 31
+              target_bitrate: 800000
+            tiff:
+              res_unit: inch
+              xdpi: -1
+              ydpi: -1
+            zstd:
+              zstd_level: 3
+    advanced:
+      thread_sched_policy: SCHED_BATCH
+    debug:
+      debug_advanced: false
+      debug_body_tracking: false
+      debug_camera_controls: false
+      debug_common: false
+      debug_gnss: false
+      debug_mapping: false
+      debug_object_detection: false
+      debug_point_cloud: false
+      debug_positional_tracking: false
+      debug_roi: false
+      debug_sensors: false
+      debug_sim: false
+      debug_streaming: false
+      debug_video_depth: false
+      sdk_verbose: 1
+      sdk_verbose_log_file: ''
+    depth:
+      depth_mode: NONE
+    diagnostic_updater:
+      period: 1.0
+      use_fqn: false
+    general:
+      async_image_retrieval: false
+      camera_flip: false
+      camera_id: -1
+      camera_max_reconnect: 5
+      camera_model: zedm
+      camera_name: zed
+      camera_timeout_sec: 5
+      enable_image_validity_check: 1
+      gpu_id: -1
+      grab_frame_rate: 15
+      grab_resolution: HD720
+      optional_opencv_calibration_file: ''
+      pub_frame_rate: 15.0
+      pub_resolution: NATIVE
+      self_calib: true
+      serial_number: 0
+    qos_overrides:
+      /parameter_events:
+        publisher:
+          depth: 1000
+          durability: volatile
+          history: keep_last
+          reliability: reliable
+      /tf:
+        publisher:
+          depth: 100
+          durability: volatile
+          history: keep_last
+          reliability: reliable
+      /zed/zed_node/imu/data:
+        publisher:
+          depth: 10
+          history: keep_last
+          reliability: reliable
+      /zed/zed_node/imu/data_raw:
+        publisher:
+          depth: 10
+          history: keep_last
+          reliability: reliable
+      /zed/zed_node/left_cam_imu_transform:
+        publisher:
+          depth: 10
+          history: keep_last
+          reliability: reliable
+      /zed/zed_node/status/health:
+        publisher:
+          depth: 10
+          history: keep_last
+          reliability: reliable
+      /zed/zed_node/status/heartbeat:
+        publisher:
+          depth: 10
+          history: keep_last
+          reliability: reliable
+    sensors:
+      publish_imu_tf: false
+      sensors_image_sync: false
+      sensors_pub_rate: 1.0
+    simulation:
+      sim_enabled: false
+    start_type_description_service: true
+    stream:
+      stream_address: ''
+    stream_server:
+      adaptative_bitrate: false
+      bitrate: 12500
+      chunk_size: 16084
+      codec: H264
+      gop_size: -1
+      port: 30000
+      stream_enabled: false
+      target_framerate: 0
+    svo:
+      svo_path: live
+    use_sim_time: false
+    video:
+      auto_exposure_gain: true
+      auto_whitebalance: true
+      brightness: 4
+      contrast: 4
+      exposure: 80
+      gain: 80
+      gamma: 8
+      hue: 0
+      saturation: 4
+      sharpness: 4
+      whitebalance_temperature: 42
+    zed_node:
+      left:
+        image_rect_color:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      left_gray:
+        image_rect_gray:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      left_raw:
+        image_raw_color:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      left_raw_gray:
+        image_raw_gray:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      rgb:
+        image_rect_color:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      rgb_gray:
+        image_rect_gray:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      rgb_raw:
+        image_raw_color:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      rgb_raw_gray:
+        image_raw_gray:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      right:
+        image_rect_color:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      right_gray:
+        image_rect_gray:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      right_raw:
+        image_raw_color:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      right_raw_gray:
+        image_raw_gray:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      stereo:
+        image_rect_color:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+      stereo_raw:
+        image_raw_color:
+          enable_pub_plugins:
+          - image_transport/compressedDepth
+          - image_transport/compressed
+          - image_transport/ffmpeg
+          - image_transport/raw
+          - image_transport/theora
+          - image_transport/zstd
+          ffmpeg:
+            bit_rate: -1
+            encoder: libx264
+            encoder_av_options: ''
+            encoder_measure_performance: false
+            gop_size: 10
+            max_b_frames: 0
+            pixel_format: ''
+            qmax: -1
+

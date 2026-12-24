@@ -1,0 +1,4 @@
+# Machine-specific RealSense mapping for nam (D405 wrist cameras).
+# Left: USB hub port 1-4.5; right: USB hub port 1-4.6.
+camera1_serial: "'335122271364'"
+camera2_serial: "'335122273200'"

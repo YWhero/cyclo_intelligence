@@ -1,0 +1,9 @@
+# Live Task905 ACT uses fresh 30Hz frames; image size and orientation match training.
+/**:
+  ros__parameters:
+    general.grab_resolution: HD720
+    general.grab_frame_rate: 30
+    general.pub_resolution: NATIVE
+    general.pub_frame_rate: 30.0
+    video.auto_exposure_gain: true
+    video.auto_whitebalance: true

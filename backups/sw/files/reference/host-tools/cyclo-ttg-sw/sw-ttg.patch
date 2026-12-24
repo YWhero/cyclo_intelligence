@@ -1,0 +1,848 @@
+--- a/cyclo_brain/policy/common/runtime/main_runtime/main.py
++++ b/cyclo_brain/policy/common/runtime/main_runtime/main.py
+@@ -138,8 +138,11 @@
+         )
+         logger.info("InferenceCommand service up at /%s/inference_command", self._backend)
+         logger.info("ZENOH_SUB_READY")
++        next_status = 0.0
+         while not self._shutdown.is_set():
+             if self._backend == 'groot':
++                # Wake on new predictions without blocking the control loop on ROS I/O.
++                self._requester.ttg.updated.clear()
+                 try:
+                     if self._ttg_pub is None:
+                         self._ttg_pub = ROS2Publisher(
+@@ -149,6 +152,11 @@
+                     self._ttg_pub.publish(data=json.dumps(self._requester.ttg.snapshot()))
+                 except Exception as error:
+                     logger.warning('TTG telemetry publish failed: %s', error)
++                now = time.monotonic()
++                if now < next_status:
++                    self._requester.ttg.updated.wait(timeout=next_status - now)
++                    continue
++                next_status = now + 1.0
+                 state = handler.subtask_state()
+                 if state['available'] or self._subtask_status_pub is not None:
+                     try:
+@@ -162,7 +170,9 @@
+                             data=json.dumps(state)))
+                     except Exception as error:
+                         logger.warning('subtask state publish failed: %s', error)
+-            self._shutdown.wait(timeout=1.0)
++                self._requester.ttg.updated.wait(timeout=1.0)
++            else:
++                self._shutdown.wait(timeout=1.0)
+ 
+     def _wait_for_engine_ready(self) -> None:
+         timeout_s = float(os.environ.get("ENGINE_READY_TIMEOUT_S", "120.0"))
+--- a/cyclo_brain/policy/common/runtime/main_runtime/ttg_telemetry.py
++++ b/cyclo_brain/policy/common/runtime/main_runtime/ttg_telemetry.py
+@@ -8,6 +8,7 @@
+ class TtgTelemetry:
+     def __init__(self):
+         self._lock = threading.Lock()
++        self.updated = threading.Event()
+         self._sample = None
+         self._generation = 0
+         self._model_path = ''
+@@ -19,6 +20,7 @@
+             self._sample = None
+             self._model_path = str(model_path)
+             self._fps = float(fps or 0)
++            self.updated.set()
+             return self._generation
+ 
+     def generation(self):
+@@ -41,6 +43,8 @@
+             pass
+         with self._lock:
+             if generation == self._generation:
++                if sample is not None or self._sample is not None:
++                    self.updated.set()
+                 self._sample = sample
+ 
+     def snapshot(self):
+--- a/cyclo_brain/policy/common/runtime/tests/test_ttg_telemetry.py
++++ b/cyclo_brain/policy/common/runtime/tests/test_ttg_telemetry.py
+@@ -44,3 +44,18 @@
+         self.assertEqual(requester.ttg.snapshot()['seconds'], 2)
+         requester.unload_policy()
+         self.assertFalse(requester.ttg.snapshot()['available'])
++
++    def test_wakes_publisher_for_new_predictions_and_loss_of_feedback(self):
++        telemetry = TtgTelemetry()
++        generation = telemetry.configure('/checkpoint', 30)
++        telemetry.updated.clear()
++        response = SimpleNamespace(success=True, timing_json='{"time_to_goal":[[8]],"time_to_goal_unit":"frames"}')
++        telemetry.record(response, 'pick', generation - 1)
++        self.assertFalse(telemetry.updated.is_set())
++        telemetry.record(response, 'pick', generation)
++        self.assertTrue(telemetry.updated.is_set())
++        telemetry.updated.clear()
++        response.success = False
++        telemetry.record(response, 'pick', generation)
++        self.assertTrue(telemetry.updated.is_set())
++        self.assertFalse(telemetry.snapshot()['available'])
+--- a/orchestrator/orchestrator/bt/actions/arm_state_gate.py
++++ b/orchestrator/orchestrator/bt/actions/arm_state_gate.py
+@@ -16,8 +16,9 @@
+ #
+ # Author: Seongwoo Kim
+ 
+-"""BT action gate for arm joint targets and optional gripper events."""
+-
++"""Observe arm state or GR00T time-to-goal predictions for BT completion."""
++
++import json
+ import math
+ import time
+ from typing import TYPE_CHECKING
+@@ -174,7 +175,7 @@
+ 
+     Optional gripper detection gates SUCCESS behind a closed-then-opened
+     sequence per selected gripper. This node observes joint states and optional
+-    hand-frame TF; it never publishes trajectory commands.
++    hand-frame TF or GR00T time-to-goal predictions. It never commands motion.
+     """
+ 
+     pause_timer_fields = ('_start_time',)
+@@ -220,12 +221,14 @@
+         distance_rule: str = 'within_tolerance',
+         left_thumb_frame: str = 'finger_l_link4',
+         right_thumb_frame: str = 'finger_r_link4',
++        ttg_threshold_frames: float = 15.0,
+     ):
+         super().__init__(node, name='ArmStateGate')
+         self.condition_mode = str(condition_mode).strip().lower()
+         self.arm_side = str(arm_side).strip().lower()
+-        if self.condition_mode not in ('joint_pose', 'height_and_hand', 'height_only', *DISTANCE_MODES):
++        if self.condition_mode not in ('joint_pose', 'height_and_hand', 'height_only', 'ttg', *DISTANCE_MODES):
+             raise ValueError('ArmStateGate: unknown condition_mode')
++        self.ttg_mode = self.condition_mode == 'ttg'
+         self.distance_mode = self.condition_mode in DISTANCE_MODES
+         self.height_mode = self.condition_mode in ('height_and_hand', 'height_only')
+         if self.arm_side not in ('left', 'right', 'both'):
+@@ -280,6 +283,18 @@
+         self.require_work_visit = self.condition_mode == 'height_and_hand' and _coerce_bool(require_work_visit)
+         self.work_height_max_m = float(work_height_max_m)
+         self.hand_ranges = {}
++        self._ttg_sub = None
++        self._ttg_sample = None
++        self._ttg_after = None
++        self._ttg_last_stamp = None
++        if self.ttg_mode:
++            self.ttg_threshold_frames = float(ttg_threshold_frames)
++            if not math.isfinite(self.ttg_threshold_frames) or self.ttg_threshold_frames < 0:
++                raise ValueError('ArmStateGate: ttg_threshold_frames must be finite and nonnegative')
++            if not math.isfinite(self.timeout_sec) or self.timeout_sec < 0:
++                raise ValueError('ArmStateGate: timeout_sec must be finite and nonnegative')
++            if not math.isfinite(self.feedback_timeout_sec) or self.feedback_timeout_sec <= 0:
++                raise ValueError('ArmStateGate: feedback_timeout_sec must be positive and finite')
+         if self.distance_mode:
+             for label, value in [('distance_target_m', self.distance_target_m),
+                                  ('distance_tolerance_m', self.distance_tolerance_m),
+@@ -306,7 +321,8 @@
+                 raise ValueError('ArmStateGate: work_height_max_m must be below height_min_m')
+             if not math.isfinite(self.feedback_timeout_sec) or self.feedback_timeout_sec <= 0:
+                 raise ValueError('ArmStateGate: feedback_timeout_sec must be positive and finite')
+-        for side in (() if self.distance_mode or self.condition_mode == 'height_only' else self.sides):
++        self._needs_joints = self.condition_mode in ('joint_pose', 'height_and_hand')
++        for side in (self.sides if self._needs_joints else ()):
+             names, target, lows, highs = {
+                 'left': (left_hand_joints, left_hand_target_positions, left_hand_min_positions, left_hand_max_positions),
+                 'right': (right_hand_joints, right_hand_target_positions, right_hand_min_positions, right_hand_max_positions),
+@@ -364,8 +380,88 @@
+         if self.joint_state_sub is not None:
+             self.node.destroy_subscription(self.joint_state_sub)
+             self.joint_state_sub = None
+-        release_gate_tf(self.node)
+-
++        if self._ttg_sub is not None:
++            self.node.destroy_subscription(self._ttg_sub)
++            self._ttg_sub = None
++        if not self.ttg_mode:
++            release_gate_tf(self.node)
++
++    def _clear_ttg(self):
++        self._ttg_sample = None
++        self._condition_since = None
++
++    def _ttg_callback(self, msg):
++        # TtgTelemetry timestamps the prediction in Unix seconds. Heartbeats
++        # repeat that stamp and cannot extend a hold or refresh a stale sample.
++        if self._ttg_after is None or getattr(self, '_paused_at', None) is not None:
++            return
++        try:
++            data = json.loads(msg.data)
++            frames, stamp = data['frames'], data['timestamp']
++            if (data['available'] is not True
++                    or any(type(x) not in (int, float) or not math.isfinite(x) or x < 0
++                           for x in (frames, stamp))
++                    or stamp < self._ttg_after
++                    or not 0 <= time.time() - stamp <= self.feedback_timeout_sec):
++                self._clear_ttg()
++                return
++        except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
++            self._clear_ttg()
++            return
++
++        # Keep the watermark even if unavailable feedback breaks the hold.
++        if self._ttg_last_stamp is not None and stamp <= self._ttg_last_stamp:
++            return
++        self._ttg_last_stamp = stamp
++        instruction = data.get('instruction', '')
++        if not isinstance(instruction, str):
++            self._clear_ttg()
++            return
++        source = (data.get('model_path'), instruction.strip())
++        supervisor = getattr(self.node, 'inference_supervisor', None)
++        if supervisor is not None and supervisor.backend is not None:
++            if (supervisor.backend != 'groot' or not supervisor.running
++                    or source != (supervisor.model_path, supervisor.instruction.strip())):
++                self._clear_ttg()
++                return
++
++        if self._ttg_sample is not None:
++            _, previous, previous_source = self._ttg_sample
++            if source != previous_source or stamp - previous > self.feedback_timeout_sec:
++                self._condition_since = None
++        self._ttg_sample = (frames, stamp, source)
++        if frames > self.ttg_threshold_frames:
++            self._condition_since = None
++        elif self._condition_since is None:
++            self._condition_since = stamp
++
++    def _tick_ttg(self):
++        now = time.monotonic()
++        if self._ttg_sample is not None:
++            age = time.time() - self._ttg_sample[1]
++            if not 0 <= age <= self.feedback_timeout_sec:
++                self._clear_ttg()
++        reason = 'Waiting for a fresh GR00T prediction on /groot/ttg'
++        held = None
++        if self._ttg_sample is not None:
++            frames, stamp, _ = self._ttg_sample
++            reason = f'TTG {frames:.2f} frames, finish at ≤ {self.ttg_threshold_frames:g} frames'
++            if self._condition_since is not None:
++                held = stamp - self._condition_since
++                reason += f', held {held:.2f}/{self.hold_sec:g} s'
++        self._last_condition = reason
++        if self._timed_out():
++            self.log_error(f'Timeout: {reason}')
++            return NodeStatus.FAILURE
++        if self._delay_active(now):
++            return NodeStatus.RUNNING
++        if held is not None and held >= self.hold_sec:
++            self.log_info(reason)
++            return NodeStatus.SUCCESS
++        if now - self._last_progress_log >= 2:
++            self.log_info(reason)
++            self._last_progress_log = now
++        return NodeStatus.RUNNING
+ 
+     def _joint_state_callback(self, msg):
+         self.joint_state = msg
+@@ -584,8 +680,7 @@
+     def tick(self) -> NodeStatus:
+         if self._terminal is not None:
+             return self._terminal
+-        if (self.joint_state_sub is None and not self.distance_mode
+-                and self.condition_mode != 'height_only'):
++        if self.joint_state_sub is None and self._needs_joints:
+             self.joint_state_sub = self.node.create_subscription(
+                 JointState, '/joint_states', self._joint_state_callback, self._feedback_qos)
+         result = self._tick()
+@@ -599,10 +694,19 @@
+             self._start_time = time.monotonic()
+             if self.height_mode or self.distance_mode or self.hand_ranges:
+                 self._start_ros_s = self.node.get_clock().now().nanoseconds * 1e-9
++            if self.ttg_mode:
++                from std_msgs.msg import String
++                self._ttg_after = time.time() + self.start_delay_sec
++                self._ttg_sub = self.node.create_subscription(
++                    String, '/groot/ttg', self._ttg_callback, self._feedback_qos)
++                self.log_info(f'Waiting for GR00T TTG ≤ {self.ttg_threshold_frames:g} frames')
++                return NodeStatus.RUNNING
+             self._missing_joints_warned.clear()
+             self.log_info(f'Waiting for {self.arm_side} {self.condition_mode} conditions')
+             return NodeStatus.RUNNING
+ 
++        if self.ttg_mode:
++            return self._tick_ttg()
+         if self.height_mode:
+             return self._tick_height_and_hand()
+         if self.distance_mode:
+@@ -656,6 +760,9 @@
+     def reset(self):
+         self._close_feedback()
+         self._terminal = None
++        self._ttg_after = None
++        self._ttg_last_stamp = None
++        self._ttg_sample = None
+         super().reset()
+         self._start_time = None
+         self._start_ros_s = None
+@@ -678,3 +785,11 @@
+         super().pause()
+         # A paused interval cannot count as continuously observed completion.
+         self._condition_since = None
++
++    def resume(self):
++        was_paused = getattr(self, '_paused_at', None) is not None
++        super().resume()
++        if self.ttg_mode and was_paused and self._start_time is not None:
++            self._clear_ttg()
++            remaining = max(0.0, self._start_time + self.start_delay_sec - time.monotonic())
++            self._ttg_after = time.time() + remaining
+--- a/orchestrator/orchestrator/bt/inference/supervisor.py
++++ b/orchestrator/orchestrator/bt/inference/supervisor.py
+@@ -39,6 +39,7 @@
+         self.verified = False
+         self.publish_to_robot = False
+         self.instruction = ''
++        self.model_path = ''
+         self.sync_until = 0.0
+         self._group = ReentrantCallbackGroup()
+         self._revoked_requests = []
+@@ -118,6 +119,7 @@
+             self.verified = True
+         elif command == LOAD:
+             self.loaded = True
++            self.model_path = request.model_path
+             self.publish_to_robot = request.publish_to_robot
+             self.instruction = request.task_instruction
+         elif command == START:
+@@ -132,6 +134,7 @@
+             self.motion_uncertain = False
+         elif command == UNLOAD:
+             self.loaded = self.running = False
++            self.model_path = ''
+         return True
+ 
+     def _settle_motion(self):
+--- a/orchestrator/tests/bt/test_arm_state_gate_completion.py
++++ b/orchestrator/tests/bt/test_arm_state_gate_completion.py
+@@ -1,5 +1,6 @@
+ """Exercise the production observer with fake feedback; never start ROS or a robot."""
+ import importlib.util
++import json
+ from pathlib import Path
+ import sys
+ from types import ModuleType, SimpleNamespace
+@@ -18,6 +19,9 @@
+     qos = ModuleType('rclpy.qos')
+     qos.QoSProfile = lambda **kwargs: kwargs
+     qos.ReliabilityPolicy = SimpleNamespace(RELIABLE='reliable', BEST_EFFORT='best_effort')
++    string_msg = ModuleType('std_msgs.msg')
++    string_msg.String = object
++    monkeypatch.setitem(sys.modules, 'std_msgs.msg', string_msg)
+     sensor = ModuleType('sensor_msgs.msg')
+     sensor.JointState = object
+     monkeypatch.setitem(sys.modules, 'rclpy.qos', qos)
+@@ -26,7 +30,7 @@
+     module = importlib.util.module_from_spec(spec)
+     spec.loader.exec_module(module)
+     clock = SimpleNamespace(value=100.0)
+-    timer = SimpleNamespace(monotonic=lambda: clock.value)
++    timer = SimpleNamespace(monotonic=lambda: clock.value, time=lambda: 1000 + clock.value)
+     module.time = timer
+     monkeypatch.setattr(pause_control, 'time', timer)
+     logs = []
+@@ -548,3 +552,138 @@
+ def test_height_only_still_validates_height_and_tf_configuration(runtime, config):
+     with pytest.raises(ValueError):
+         runtime.create(condition_mode='height_only', **config)
++
++
++def ttg(r, gate, frames, **overrides):
++    sample = dict(available=True, frames=frames, timestamp=r.module.time.time(),
++                  model_path='/model', instruction='pick')
++    sample.update(overrides)
++    gate._ttg_callback(SimpleNamespace(data=json.dumps(sample)))
++
++
++def test_ttg_uses_only_predictions_and_closes_subscription_on_success_and_reset(runtime):
++    r = runtime
++    subs, closed = [], []
++    r.node.create_subscription = lambda *args: subs.append(args) or args
++    r.node.destroy_subscription = closed.append
++    gate, _ = r.create(condition_mode='ttg', ttg_threshold_frames='7.5', hold_sec=0,
++                       right_hand_target_positions='bad', right_target_positions='bad')
++    assert gate.tick() == NodeStatus.RUNNING
++    assert [sub[1] for sub in subs] == ['/groot/ttg']
++    ttg(r, gate, 7.6)
++    assert gate.tick() == NodeStatus.RUNNING
++    r.clock.value += .1
++    ttg(r, gate, 7.5)
++    assert gate.tick() == gate.tick() == NodeStatus.SUCCESS
++    assert closed == subs
++    gate.reset()
++    assert gate.tick() == gate.tick() == NodeStatus.RUNNING
++    assert len(subs) == 2
++    gate.reset()
++    assert closed == subs
++
++
++def test_ttg_hold_requires_new_predictions_and_records_excursions_between_ticks(runtime):
++    r = runtime
++    gate, _ = r.create(condition_mode='ttg', hold_sec=.5, feedback_timeout_sec=1)
++    gate.tick()
++    ttg(r, gate, 12)
++    stamp = r.module.time.time()
++    r.clock.value += .6
++    ttg(r, gate, 12, timestamp=stamp)
++    assert gate.tick() == NodeStatus.RUNNING
++    ttg(r, gate, 20)
++    r.clock.value += .1
++    ttg(r, gate, 0)
++    assert gate.tick() == NodeStatus.RUNNING
++    r.clock.value += .5
++    ttg(r, gate, 15)
++    assert gate.tick() == NodeStatus.SUCCESS
++
++
++@pytest.mark.parametrize('invalid', [
++    {'frames': -1}, {'frames': True}, {'frames': float('nan')}, {'frames': float('inf')},
++    {'frames': '1'}, {'timestamp': 1099.99}, {'timestamp': 1101}, {'timestamp': None},
++    {'available': False}, {'available': 'true'}, {'instruction': []},
++])
++def test_ttg_never_accepts_invalid_unavailable_pre_entry_or_future_samples(runtime, invalid):
++    r = runtime
++    gate, _ = r.create(condition_mode='ttg', hold_sec=0)
++    gate.tick()
++    ttg(r, gate, **{'frames': 1, **invalid})
++    assert gate.tick() == NodeStatus.RUNNING
++    for data in ['invalid', '[]', '{}', '{"available":false}']:
++        gate._ttg_callback(SimpleNamespace(data=data))
++        assert gate.tick() == NodeStatus.RUNNING
++
++
++def test_ttg_delay_pause_stale_gap_and_missing_feedback_timeout(runtime):
++    r = runtime
++    gate, _ = r.create(condition_mode='ttg', start_delay_sec=.5, feedback_timeout_sec=.75,
++                       hold_sec=.5, timeout_sec=3)
++    gate.tick()
++    ttg(r, gate, 2)
++    r.clock.value += .5
++    ttg(r, gate, 2)
++    assert gate.tick() == NodeStatus.RUNNING
++    gate.pause()
++    r.clock.value += 5
++    ttg(r, gate, 1)
++    gate.resume()
++    ttg(r, gate, 1, timestamp=r.module.time.time() - .1)
++    assert gate.tick() == NodeStatus.RUNNING
++    assert gate._ttg_sample is None
++    ttg(r, gate, 1)
++    r.clock.value += 1
++    ttg(r, gate, 1)
++    assert gate.tick() == NodeStatus.RUNNING
++    r.clock.value += 1
++    assert gate.tick() == NodeStatus.RUNNING
++    assert gate._condition_since is None
++    r.clock.value += .5
++    assert gate.tick() == NodeStatus.FAILURE
++    assert gate._ttg_sub is None
++    assert '/groot/ttg' in r.logs[-1][1]
++
++
++def test_ttg_checks_supervised_model_and_instruction_and_resets_on_unavailable(runtime):
++    r = runtime
++    r.node.inference_supervisor = SimpleNamespace(backend='groot', running=True,
++                                                 model_path='/model', instruction='pick')
++    gate, _ = r.create(condition_mode='ttg')
++    gate.tick()
++    for override in [{'model_path': '/old'}, {'instruction': 'place'}, {'available': False}]:
++        r.clock.value += .1
++        ttg(r, gate, 2)
++        r.clock.value += .6
++        ttg(r, gate, 2, **override)
++        assert gate.tick() == NodeStatus.RUNNING
++        assert gate._condition_since is None
++    r.clock.value += .1
++    ttg(r, gate, 2)
++    r.clock.value += .6
++    ttg(r, gate, 2)
++    assert gate.tick() == NodeStatus.SUCCESS
++
++
++@pytest.mark.parametrize('config', [
++    {'ttg_threshold_frames': -1}, {'ttg_threshold_frames': 'nan'},
++    {'feedback_timeout_sec': 0}, {'feedback_timeout_sec': 'inf'}, {'timeout_sec': -1},
++])
++def test_ttg_rejects_invalid_configuration(runtime, config):
++    with pytest.raises(ValueError):
++        runtime.create(condition_mode='ttg', **config)
++
++
++def test_ttg_unavailable_invalidates_pending_success_even_on_replay(runtime):
++    r = runtime
++    gate, _ = r.create(condition_mode='ttg', hold_sec=0)
++    gate.tick()
++    stamp = r.module.time.time()
++    ttg(r, gate, 0)
++    gate._ttg_callback(SimpleNamespace(data='{"available":false}'))
++    r.clock.value += .1
++    ttg(r, gate, 0, timestamp=stamp)
++    assert gate.tick() == NodeStatus.RUNNING
++    ttg(r, gate, 0)
++    assert gate.tick() == NodeStatus.SUCCESS
+--- a/orchestrator/tests/bt/test_review_fixes.py
++++ b/orchestrator/tests/bt/test_review_fixes.py
+@@ -149,6 +149,9 @@
+ 
+     def create_subscription(self, *args, **kwargs):
+         return object()
++
++    def destroy_subscription(self, subscription):
++        return True
+ 
+     def get_logger(self):
+         class _Logger:
+@@ -850,6 +853,8 @@
+     assert ports['detect_left_gripper']['type'] == 'bool'
+     assert ports['detect_right_gripper']['type'] == 'bool'
+     assert ports['gripper_threshold']['type'] == 'number'
++    assert ports['ttg_threshold_frames']['type'] == 'number'
++    assert float(ports['ttg_threshold_frames']['default']) == 15
+     assert ports['timeout_sec']['type'] == 'number'
+ 
+ 
+--- a/orchestrator/tests/bt/test_supervised_inference.py
++++ b/orchestrator/tests/bt/test_supervised_inference.py
+@@ -67,7 +67,7 @@
+     assert [r.command for r in node.client.requests] == [7, 4, 5, 0]
+     assert supervisor.loaded and not supervisor.running
+     assert node.client.requests[-1].publish_to_robot
+-    assert node.client.requests[-1].model_path == Owner.policy_path
++    assert supervisor.model_path == node.client.requests[-1].model_path == Owner.policy_path
+     assert run(SupervisedCommand(Owner('RESUME'), supervisor)) == NodeStatus.SUCCESS
+     assert node.client.requests[-1].command == 1 and supervisor.running
+     assert node.client.requests[-1].initial_pose_sync is True
+@@ -132,6 +132,7 @@
+     assert run(clear) == NodeStatus.SUCCESS
+     assert [r.command for r in node.client.requests][-2:] == [4, 5]
+     assert not supervisor.loaded and not supervisor.running
++    assert supervisor.model_path == ''
+     before = len(node.client.requests); supervisor.complete()
+     assert before == len(node.client.requests)
+ 
+--- a/orchestrator/ui/src/components/FileBrowserModal.test.js
++++ b/orchestrator/ui/src/components/FileBrowserModal.test.js
+@@ -1,5 +1,6 @@
+ import { fireEvent, render, screen } from '@testing-library/react';
+ import FileBrowserModal from './FileBrowserModal';
++import BtParameterPanel from '../features/btEditor/parameters/BtParameterPanel';
+ 
+ jest.mock('./FileBrowser', () => ({ initialPath, onDirectorySelect, onPathChange }) => (
+   <div data-testid="browser" data-path={initialPath}>
+@@ -33,3 +34,18 @@
+   expect(screen.getByTestId('browser')).toHaveAttribute('data-path','/workspace/model/groot');
+   expect(screen.queryByText('/workspace/model/groot/nested')).not.toBeInTheDocument();
+ });
++
++test('Autonomy Studio SendCommand LOAD commits the selected SSD checkpoint path', () => {
++  const onParamChange = jest.fn();
++  const params = { command: 'LOAD', model: 'groot:n17', policy_path: '' };
++  const nodes = [{ id: 'load', data: { nodeType: 'SendCommand', label: 'Load model', params } }];
++  render(<BtParameterPanel variant="autonomy-studio" nodes={nodes} selectedNodeId="load" onParamChange={onParamChange} />);
++  fireEvent.click(screen.getByRole('button', { name: 'Browse for policy model folder' }));
++  expect(screen.getByTestId('browser')).toHaveAttribute('data-path', '/workspace/model/groot');
++  fireEvent.click(screen.getByRole('button', { name: '/mnt/ssd/models' }));
++  expect(screen.getByTestId('browser')).toHaveAttribute('data-path', '/mnt/ssd/models');
++  fireEvent.click(screen.getByRole('button', { name: 'Choose checkpoint' }));
++  fireEvent.click(screen.getByRole('button', { name: 'Select' }));
++  expect(onParamChange).toHaveBeenCalledWith('load', 'policy_path', '/mnt/ssd/models/checkpoint');
++  expect(screen.getByDisplayValue('/mnt/ssd/models/checkpoint')).toBeInTheDocument();
++});
+--- a/orchestrator/ui/src/components/InferencePanel.js
++++ b/orchestrator/ui/src/components/InferencePanel.js
+@@ -38,7 +38,7 @@
+ import { tensorRtMode, isTensorRtMode } from '../utils/inferenceAcceleration';
+ import Tooltip from './Tooltip';
+ import { InferencePhase } from '../constants/taskPhases';
+-import { DEFAULT_PATHS } from '../constants/paths';
++import { DEFAULT_PATHS, SSD_MODEL_SHORTCUT } from '../constants/paths';
+ import {
+   markLocalTaskInfoEdited,
+   markInferenceTaskInfoSyncFailed,
+@@ -835,8 +835,7 @@
+         defaultPath={policyBrowserPath}
+         homePath={DEFAULT_PATHS.POLICY_CHECKPOINTS_PATH}
+         shortcuts={[
+-          { label: '/mnt/ssd/models', path: '/mnt/ssd/models',
+-            description: 'Shared SSD model checkpoints' },
++          SSD_MODEL_SHORTCUT,
+           ...(info.serviceType === 'groot'
+           ? [{ label: 'hero_groot_inference', path: '/workspace/model/groot/hero_groot_inference',
+             description: 'GR00T checkpoints from hero_groot_inference' }]
+--- a/orchestrator/ui/src/constants/paths.js
++++ b/orchestrator/ui/src/constants/paths.js
+@@ -26,6 +26,10 @@
+   process.env.REACT_APP_LEROBOT_OUTPUTS_PATH || `${BASE_WORKSPACE_PATH}/lerobot/outputs`;
+ 
+ const DOT_CACHE_PATH = '/root/.cache';
++
++export const SSD_MODEL_SHORTCUT = {
++  label: '/mnt/ssd/models', path: '/mnt/ssd/models', description: 'Shared SSD model checkpoints',
++};
+ 
+ export const DEFAULT_PATHS = {
+   // Base paths
+--- a/orchestrator/ui/src/features/btEditor/parameters/ArmStateGateFields.js
++++ b/orchestrator/ui/src/features/btEditor/parameters/ArmStateGateFields.js
+@@ -3,9 +3,32 @@
+ import { useRosServiceCaller } from '../../../hooks/useRosServiceCaller';
+ import BtParameterInput from './BtParameterInput';
+ import { ARM_GATE_DISTANCE_MODES, armStateGateParams, captureJointTargets, defaultGraspJoints, heightGateProblem, distanceGateProblem,
+-  makeArmGateReference, parseArmGateReference } from './armStateGateConfig';
++  makeArmGateReference, parseArmGateReference, ttgGateProblem } from './armStateGateConfig';
+ 
+ const bool = (value) => value === true || value === 'true';
++
++function TtgReading({ message, maxAge }) {
++  let sample;
++  try { sample = JSON.parse(message || 'null'); } catch { /* Ignore malformed telemetry. */ }
++  const stamp = sample?.timestamp;
++  const expires = (stamp + Number(maxAge)) * 1000;
++  const [, refresh] = useState(0);
++  useEffect(() => {
++    const remaining = expires - Date.now();
++    if (!(remaining > 0 && remaining < 2147483647)) return undefined;
++    const timer = setTimeout(() => refresh((v) => v + 1), remaining + 1);
++    return () => clearTimeout(timer);
++  }, [expires]);
++  let text = 'Waiting for a GR00T TTG prediction…';
++  if (sample?.available === true && Number.isFinite(sample.frames) && sample.frames >= 0
++      && Number.isFinite(stamp)) {
++    const now = Date.now();
++    text = stamp * 1000 <= now && now <= expires
++      ? `Current TTG: ${sample.frames.toFixed(1)} frames`
++      : 'TTG prediction is stale';
++  }
++  return <p role="status" className="text-sm font-medium text-[var(--mc-text)]">{text}</p>;
++}
+ 
+ function DistanceCapture({ params: p, onChange }) {
+   const { callService } = useRosServiceCaller();
+@@ -42,6 +65,7 @@
+ 
+ export default function ArmStateGateFields({ params, onChange, robotType, commitTargetJointSelection }) {
+   const p = armStateGateParams(params, robotType);
++  const ttgMode = p.condition_mode === 'ttg';
+   const heightOnly = p.condition_mode === 'height_only';
+   const heightMode = heightOnly || p.condition_mode === 'height_and_hand';
+   const distanceMode = ARM_GATE_DISTANCE_MODES.includes(p.condition_mode);
+@@ -60,11 +84,14 @@
+       if (current !== stored) onChange(key, current);
+     }
+   }, [heightMode, p.condition_mode, leftFrame, rightFrame, storedLeftFrame, storedRightFrame, onChange]);
+-  const { topicData } = useNavigationRosTopic(distanceMode || heightOnly ? null : '/joint_states', {
+-    staleMs: 1000, throttleMs: 100,
++  const { topicData } = useNavigationRosTopic(ttgMode ? '/groot/ttg' : distanceMode || heightOnly ? null : '/joint_states', {
++    staleMs: ttgMode ? 0 : 1000, throttleMs: 100,
+   });
+   const change = (key, value) => {
+     onChange(key, value);
++    if (key === 'condition_mode' && value === 'ttg' && Number(p.feedback_timeout_sec) === 1) {
++      onChange('feedback_timeout_sec', '3');
++    }
+     if (key === 'condition_mode' && value !== 'joint_pose' && Number(p.hold_sec) === 0) {
+       onChange('hold_sec', '0.5');
+     }
+@@ -136,11 +163,11 @@
+       setCaptureError('');
+     } catch (error) { setCaptureError(error.message); }
+   };
+-  const problem = heightGateProblem(p) || distanceGateProblem(p);
++  const problem = ttgGateProblem(p) || heightGateProblem(p) || distanceGateProblem(p);
+   return (
+     <div className="space-y-3" data-testid="arm-state-gate-fields">
+       {field('condition_mode', 'Condition')}
+-      {!distanceMode && field('arm_side', 'Observe arms')}
++      {!ttgMode && !distanceMode && field('arm_side', 'Observe arms')}
+       <div className="flex gap-2 text-xs text-[var(--mc-text)]">
+           <button type="button" onClick={() => fileInput.current?.click()}
+             className="px-2 py-1 rounded border border-[var(--mc-border-strong)]">Load completion reference</button>
+@@ -150,7 +177,11 @@
+             className="hidden" onChange={loadReference} />
+       </div>
+       {field('start_delay_sec', 'Start checking after (s)', 'Time from entering this block before completion is checked. The hold timer starts after this delay.')}
+-      {distanceMode ? <>
++      {ttgMode ? <>
++        <TtgReading message={topicData?.data?.data} maxAge={p.feedback_timeout_sec} />
++        {field('ttg_threshold_frames', 'GR00T TTG ≤ (frames)', 'Finish when predicted time to goal stays at or below this value. Add SendCommand STOP next to stop inference.')}
++        {field('feedback_timeout_sec', 'Maximum prediction age (s)', 'Missing or stale /groot/ttg predictions reset the hold. A positive hold requires multiple predictions.')}
++      </> : distanceMode ? <>
+         <p className="text-xs text-[var(--mc-text-subtle)]">{p.condition_mode === 'hand_mount_distance'
+           ? '3D straight-line distance between the left and right hand mounting-frame origins.'
+           : '3D straight-line distance between the last thumb motor axes (joint4 origins), not the skin fingertips.'}</p>
+@@ -191,7 +222,7 @@
+           {field('gripper_closed_value')}{field('gripper_open_value')}{field('gripper_threshold')}
+         </details>
+       </>}
+-      {!distanceMode && !heightOnly && <>
++      {!ttgMode && !distanceMode && !heightOnly && <>
+       {sides.map((side) => targetFields(side, 'hand'))}
+       {field('hand_threshold', 'Hand tolerance ± (rad)', 'Example: target 0.60 ± 0.25 accepts 0.35–0.85 rad. This changes detection only, not motor control.')}
+       <p className="text-xs text-[var(--mc-text-subtle)]">{heightMode
+--- a/orchestrator/ui/src/features/btEditor/parameters/ArmStateGateFields.test.js
++++ b/orchestrator/ui/src/features/btEditor/parameters/ArmStateGateFields.test.js
+@@ -251,3 +251,44 @@
+   const gate = [...parseBTXml(xml).nodeDataMap.values()].find(({ tag }) => tag === 'ArmStateGate');
+   expect(gate.params).toEqual(params);
+ });
++
++test('TTG subscribes to GR00T and shows predictions without any joint targets', () => {
++  const sample = { available: true, frames: 12.75, timestamp: Date.now() / 1000 };
++  useNavigationRosTopic.mockReturnValue({ topicData: { data: { data: JSON.stringify(sample) } } });
++  const { container } = render(<Editor />);
++  fireEvent.change(control(container, 'condition_mode'), { target: { value: 'ttg' } });
++  expect(useNavigationRosTopic).toHaveBeenLastCalledWith('/groot/ttg', expect.any(Object));
++  expect(screen.getByText('Current TTG: 12.8 frames')).toBeInTheDocument();
++  expect(control(container, 'ttg_threshold_frames')).toHaveValue(15);
++  expect(control(container, 'hold_sec')).toHaveValue(0.5);
++  expect(control(container, 'feedback_timeout_sec')).toHaveValue(3);
++  for (const key of ['arm_side', 'left_hand_joints', 'joint_threshold', 'distance_rule', 'height_min_m']) {
++    expect(control(container, key)).toBeNull();
++  }
++  fireEvent.change(control(container, 'ttg_threshold_frames'), { target: { value: '-1' } });
++  expect(screen.getByText(/nonnegative TTG threshold/)).toBeInTheDocument();
++});
++
++test('TTG display ignores unavailable, malformed and stale predictions', () => {
++  const { rerender } = render(<Editor initial={{ condition_mode: 'ttg' }} />);
++  for (const data of ['invalid', '{"available":false}', '{"available":true,"frames":1,"timestamp":1}']) {
++    useNavigationRosTopic.mockReturnValue({ topicData: { data: { data } } });
++    rerender(<Editor initial={{ condition_mode: 'ttg' }} />);
++    expect(screen.queryByText(/Current TTG/)).toBeNull();
++  }
++  expect(screen.getByText(/prediction is stale/)).toBeInTheDocument();
++});
++
++test('TTG threshold and timers round-trip through references and mission XML', () => {
++  const params = { condition_mode: 'ttg', ttg_threshold_frames: '7.5', start_delay_sec: '2',
++    hold_sec: '.5', feedback_timeout_sec: '3', timeout_sec: '60' };
++  const file = makeArmGateReference(params, 'ffw_sh5_rev1');
++  expect(parseArmGateReference(JSON.stringify(file), 'ffw_sh5_rev1')).toMatchObject(params);
++  for (const value of ['', '-1', 'NaN', 'Infinity']) {
++    expect(() => makeArmGateReference({ ...params, ttg_threshold_frames: value })).toThrow(/TTG/);
++  }
++  const nodes = [{ id: 'gate', position: { x: 0, y: 0 }, data: { nodeType: 'ArmStateGate', label: 'Finish', params } }];
++  const xml = serializeFromGraph(nodes, [], new Map([['gate', { tag: 'ArmStateGate', name: 'Finish', params }]]));
++  const gate = [...parseBTXml(xml).nodeDataMap.values()].find(({ tag }) => tag === 'ArmStateGate');
++  expect(gate.params).toEqual(params);
++});
+--- a/orchestrator/ui/src/features/btEditor/parameters/BtParameterPanel.js
++++ b/orchestrator/ui/src/features/btEditor/parameters/BtParameterPanel.js
+@@ -19,7 +19,7 @@
+ import { JOINT_SELECTOR_NODE_TYPES } from './jointParams';
+ import { MdClose } from 'react-icons/md';
+ import FileBrowserModal from '../../../components/FileBrowserModal';
+-import { DEFAULT_PATHS } from '../../../constants/paths';
++import { DEFAULT_PATHS, SSD_MODEL_SHORTCUT } from '../../../constants/paths';
+ import { isFieldDisabled, HELP_TEXT } from './parameterPolicy';
+ import useBtParameterDraft from './useBtParameterDraft';
+ import BtParameterInput from './BtParameterInput';
+@@ -144,6 +144,7 @@
+         initialPath={policyBrowserPath}
+         defaultPath={policyBrowserPath}
+         homePath={DEFAULT_PATHS.POLICY_CHECKPOINTS_PATH}
++        shortcuts={[SSD_MODEL_SHORTCUT]}
+         variant={variant}
+       />
+     </div>
+--- a/orchestrator/ui/src/features/btEditor/parameters/armStateGateConfig.js
++++ b/orchestrator/ui/src/features/btEditor/parameters/armStateGateConfig.js
+@@ -2,7 +2,10 @@
+ // to use joint_pose/both unless the user explicitly selects another mode.
+ export const ARM_GATE_DISTANCE_MODES = ['hand_mount_distance', 'thumb_motor_distance'];
+ 
++export const ARM_GATE_MODES = ['joint_pose', 'height_and_hand', 'height_only', ...ARM_GATE_DISTANCE_MODES, 'ttg'];
++
+ export const ARM_STATE_GATE_PORTS = [
++  { name: 'ttg_threshold_frames', type: 'number', default: '15' },
+   { name: 'condition_mode', type: 'string', default: 'joint_pose' },
+   { name: 'arm_side', type: 'string', default: 'both' },
+   { name: 'height_reference_frame', type: 'string', default: 'base_link' },
+@@ -75,6 +78,18 @@
+   return captureHandRange(namesValue, jointState, 0).min;
+ }
+ 
++export function ttgGateProblem(p) {
++  if (p.condition_mode !== 'ttg') return '';
++  const frames = p.ttg_threshold_frames;
++  if (String(frames).trim() === '' || !Number.isFinite(Number(frames)) || Number(frames) < 0) {
++    return 'Set a nonnegative TTG threshold in frames.';
++  }
++  if (!Number.isFinite(Number(p.feedback_timeout_sec)) || Number(p.feedback_timeout_sec) <= 0) {
++    return 'Maximum prediction age must be positive.';
++  }
++  return '';
++}
++
+ export function distanceGateProblem(params) {
+   const p = { ...ARM_STATE_GATE_DEFAULTS, ...params };
+   if (!ARM_GATE_DISTANCE_MODES.includes(p.condition_mode)) return '';
+@@ -123,8 +138,8 @@
+ 
+ export function makeArmGateReference(params, robotType, capturedAt = new Date().toISOString()) {
+   const p = armStateGateParams(params, robotType);
+-  const problem = heightGateProblem(p) || distanceGateProblem(p);
+-  if (!['joint_pose', 'height_and_hand', 'height_only', ...ARM_GATE_DISTANCE_MODES].includes(p.condition_mode)) throw new Error('Invalid gate condition.');
++  const problem = ttgGateProblem(p) || heightGateProblem(p) || distanceGateProblem(p);
++  if (!ARM_GATE_MODES.includes(p.condition_mode)) throw new Error('Invalid gate condition.');
+   if (!['left', 'right', 'both'].includes(p.arm_side)) throw new Error('Invalid arm selection.');
+   if (![true, false, 'true', 'false'].includes(p.require_work_visit)) throw new Error('Invalid require_work_visit.');
+   for (const key of ['height_min_m', 'work_height_max_m']) {
+--- a/orchestrator/ui/src/features/btEditor/parameters/parameterPolicy.js
++++ b/orchestrator/ui/src/features/btEditor/parameters/parameterPolicy.js
+@@ -14,6 +14,7 @@
+ //
+ // Author: Seongwoo Kim
+ 
++import { ARM_GATE_MODES } from './armStateGateConfig';
+ import {
+   withJointSelectionDefaults,
+   isJointControlFieldDisabled,
+@@ -27,7 +28,7 @@
+   'timeout_sec',
+   'height_min_m', 'work_height_max_m', 'hold_sec', 'feedback_timeout_sec',
+   'hand_threshold', 'start_delay_sec',
+-  'distance_target_m', 'distance_tolerance_m',
++  'distance_target_m', 'distance_tolerance_m', 'ttg_threshold_frames',
+   'distance_m', 'speed_mps', 'angular_speed_rps', 'timeout_s',
+   'pose_speed_rad_s',
+ ]);
+@@ -121,6 +122,11 @@
+ };
+ 
+ export function enumOptionsFor(nodeType, key, params) {
++  if (nodeType === 'ArmStateGate') {
++    if (key === 'condition_mode') return ARM_GATE_MODES;
++    if (key === 'arm_side') return ['both', 'left', 'right'];
++    if (key === 'distance_rule') return ['within_tolerance', 'at_most', 'at_least'];
++  }
+   if (['ArucoDock', 'DockRetreat'].includes(nodeType) && key === 'footprint_profile') return ['circle', 'sg2_autonomy_base'];
+   if (nodeType === 'ArucoDock' && key === 'camera_profile') return ['VGA', 'HD720'];
+   if (nodeType === 'ArucoDock' && key === 'image_mode') return ['raw', 'rectified'];
+--- a/orchestrator/ui/src/hooks/useNavigationRosTopic.js
++++ b/orchestrator/ui/src/hooks/useNavigationRosTopic.js
+@@ -33,6 +33,7 @@
+   '/plan': 'nav_msgs/msg/Path',
+   '/tf': 'tf2_msgs/msg/TFMessage',
+   '/tf_static': 'tf2_msgs/msg/TFMessage',
++  '/groot/ttg': 'std_msgs/msg/String',
+   '/bt/status': 'std_msgs/msg/String',
+   '/bt/active_nodes': 'std_msgs/msg/String',
+   '/leader/mission_canvas_mobile/ready': 'std_msgs/msg/Bool',
+--- a/orchestrator/ui/src/hooks/useNavigationRosTopic.test.js
++++ b/orchestrator/ui/src/hooks/useNavigationRosTopic.test.js
+@@ -187,6 +187,7 @@
+  test.each([
+   ['/amcl_pose', { pose: { pose: { position: { x: 1, y: 2 } } } }],
+   ['/bt/active_nodes', { data: 'bt_1' }],
++  ['/groot/ttg', { data: JSON.stringify({ available: true, frames: 10, timestamp: 123 }) }],
+ ])('sends a real ROSLIB subscription and receives %s', async (name, message) => {
+   const ros = new ROSLIB.Ros();
+   ros.isConnected = true;

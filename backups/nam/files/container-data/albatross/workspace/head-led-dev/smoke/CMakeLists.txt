@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+project(head_led_smoke)
+find_package(ffw_robot_manager REQUIRED)
+add_executable(led_manager manager.cpp)
+target_link_libraries(led_manager ffw_robot_manager::ffw_robot_manager)

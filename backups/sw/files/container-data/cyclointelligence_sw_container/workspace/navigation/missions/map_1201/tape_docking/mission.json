@@ -1,0 +1,50 @@
+{
+  "global_bt": "global.xml",
+  "map_name": "map_1201",
+  "metadata": {
+    "behavior_node_count": 0,
+    "mission_flow": {
+      "edges": [],
+      "nodes": [
+        {
+          "id": "Waypoint_2_220261a2",
+          "position": {
+            "x": 520,
+            "y": 72
+          }
+        }
+      ]
+    },
+    "reasoning_mission_id": "1353bdcd-1fbd-4a8b-8c16-afe470b7fd45",
+    "route_repeat_count": 0,
+    "source": "mission_canvas"
+  },
+  "mission_name": "tape_docking",
+  "revision": 37,
+  "schema_version": 2,
+  "waypoints": [
+    {
+      "id": "Waypoint_2_220261a2",
+      "label": "Waypoint 2",
+      "local_bt": "locals/waypoint_2/main.xml",
+      "local_bt_files": [
+        "locals/waypoint_2/main.xml"
+      ],
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_2/main.xml",
+        "local_bt": "locals/waypoint_2/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_2/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": 0.22053704110861513,
+        "y": -0.03268417416909563,
+        "yaw": -0.09877013199754728
+      }
+    }
+  ]
+}

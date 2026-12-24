@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <Sequence name="Sequence_1">
+      <ArucoDock name="ArucoDock_1"
+        marker_id="10"
+        marker_size="0.140"
+        target_distance="0.75"
+        position_tolerance="0.01"
+        yaw_tolerance="0.03"
+        max_speed="0.08"
+        max_yaw_rate="0.07"
+        timeout="120.0"
+        lost_timeout="5.0"
+        stable_seconds="0.7"
+        min_speed="0.035"
+        min_yaw_rate="0.04"
+        cmd_vel_topic="/cmd_vel"
+        scan_topic="/scan"
+        odom_topic="/odom"
+        base_frame="base_link"
+        image_mode="raw"
+        footprint_profile="sg2_autonomy_base"
+        camera_profile="VGA"/>
+      <Wait name="Wait_1" duration="5.0"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

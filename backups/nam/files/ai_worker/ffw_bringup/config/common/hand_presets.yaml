@@ -1,0 +1,140 @@
+# Hand presets for the FFW SH5/BH5 20 DOF hands.
+#
+# Each preset has a release pose (leader gripper open, ratio 0.0) and a grasp pose
+# (leader gripper closed, ratio 1.0). The hand command is linearly interpolated between them.
+#
+# Poses are joint positions in radians, written in RIGHT-hand convention and grouped per finger:
+#   thumb:  joint1  - joint4
+#   index:  joint5  - joint8
+#   middle: joint9  - joint12
+#   ring:   joint13 - joint16
+#   little: joint17 - joint20
+# The left hand uses the same values with the joints in `mirrored_joints` negated.
+#
+# A preset may give `left_release` / `left_grasp` to override the mirrored left-hand poses.
+# `id` is the stable uint16 value used by robotis_interfaces/srv/SetPreset.
+# Edit this file and call the `~/reload_presets` service to apply changes without restarting.
+
+default_preset: 3finger
+
+mirrored_joints: [1, 2, 3, 4, 5, 9, 13, 17]
+
+presets:
+  envelope:
+    id: 1
+    release:
+      thumb:  [1.047, -1.571, -0.436, 0.0]
+      index:  [0.0, 0.0, 0.0, 0.0]
+      middle: [0.0, 0.0, 0.0, 0.0]
+      ring:   [0.0, 0.0, 0.0, 0.0]
+      little: [0.0, 0.0, 0.0, 0.0]
+    grasp:
+      thumb:  [1.489, -1.483, 1.311, 1.047]
+      index:  [0.0, 1.745, 1.396, 1.134]
+      middle: [0.0, 1.745, 1.483, 1.134]
+      ring:   [0.0, 1.571, 1.396, 1.309]
+      little: [0.0, 1.426, 1.571, 1.571]
+
+  pinch:
+    id: 2
+    release:
+      thumb:  [0.0, -1.571, 0.175, 0.262]
+      index:  [0.0, 0.0, 0.0, 0.0]
+      middle: [0.0, 1.197, 1.501, 1.197]
+      ring:   [0.0, 1.197, 1.501, 1.197]
+      little: [0.0, 1.197, 1.501, 1.197]
+    grasp:
+      thumb:  [0.0, -1.571, 0.628, 0.501]
+      index:  [0.0, 0.85, 0.799, 0.6]
+      middle: [0.0, 1.197, 1.501, 1.197]
+      ring:   [0.0, 1.197, 1.501, 1.197]
+      little: [0.0, 1.197, 1.501, 1.197]
+
+  3finger:
+    id: 3
+    release:
+      thumb:  [0.199, -1.571, 0.0, 0.0]
+      index:  [-0.147, 0.0, 0.0, 0.0]
+      middle: [0.148, 0.0, 0.0, 0.0]
+      ring:   [0.148, 1.197, 1.501, 1.197]
+      little: [0.148, 1.197, 1.501, 1.197]
+    grasp:
+      thumb:  [0.199, -1.571, 0.602, 0.475]
+      index:  [-0.147, 0.901, 0.89, 0.45]
+      middle: [0.148, 1.047, 0.799, 0.45]
+      ring:   [0.148, 1.197, 1.501, 1.197]
+      little: [0.148, 1.197, 1.501, 1.197]
+
+  parallel:
+    id: 4
+    release:
+      thumb:  [0.0, -1.5, 0.0, 0.0]
+      index:  [0.0, 0.0, 0.0, 0.0]
+      middle: [0.0, 0.0, 0.0, 0.0]
+      ring:   [0.0, 0.0, 0.0, 0.0]
+      little: [0.0, 0.0, 0.0, 0.0]
+    grasp:
+      thumb:  [0.64, -1.5, 1.1, 0.22]
+      index:  [0.15, 1.2, 0.63, 0.77]
+      middle: [0.05, 1.31, 0.61, 0.68]
+      ring:   [-0.05, 1.22, 0.64, 0.74]
+      little: [-0.15, 0.98, 0.61, 0.88]
+    left_release:
+      thumb:  [0.0, 1.5, 0.0, 0.0]
+      index:  [0.0, 0.0, 0.0, 0.0]
+      middle: [0.0, 0.0, 0.0, 0.0]
+      ring:   [0.0, 0.0, 0.0, 0.0]
+      little: [0.0, 0.0, 0.0, 0.0]
+    left_grasp:
+      thumb:  [-0.64, 1.5, -1.1, -0.22]
+      index:  [-0.15, 1.2, 0.63, 0.77]
+      middle: [-0.05, 1.31, 0.61, 0.68]
+      ring:   [0.05, 1.22, 0.64, 0.74]
+      little: [0.15, 0.98, 0.61, 0.88]
+  # Thumb/index/little share the leader curl ratio; middle/ring stay folded.
+  tripod:
+    id: 5
+    release:
+      thumb:  [0.299, -1.571, 0.0, 0.0]
+      index:  [-0.197, 0.0, 0.0, 0.0]
+      middle: [0.148, 1.197, 1.501, 1.197]
+      ring:   [0.148, 1.197, 1.501, 1.197]
+      little: [0.6, 0.0, 0.0, 0.0]
+    grasp:
+      thumb:  [0.299, -1.571, 0.602, 0.475]
+      index:  [-0.197, 1.036, 1.024, 0.518]
+      middle: [0.148, 1.197, 1.501, 1.197]
+      ring:   [0.148, 1.197, 1.501, 1.197]
+      little: [0.6, 1.036, 1.024, 0.518]
+
+  # Rounded five-finger grasp; interpolate all fingers with the leader curl.
+  spherical:
+    id: 6
+    release:
+      thumb:  [0.261602, -1.571, -0.436, 0.0]
+      index:  [-0.25, 0.0, 0.0, 0.0]
+      middle: [-0.08, 0.0, 0.0, 0.0]
+      ring:   [0.08, 0.0, 0.0, 0.0]
+      little: [0.25, 0.0, 0.0, 0.0]
+    grasp:
+      thumb:  [0.615602, -1.501, 0.962, 0.838]
+      index:  [-0.25, 1.396, 1.117, 0.907]
+      middle: [-0.08, 1.396, 1.186, 0.907]
+      ring:   [0.08, 1.257, 1.117, 1.047]
+      little: [0.25, 1.141, 1.257, 1.257]
+
+  # Spherical grasp with straight distal joints on index through little.
+  disk:
+    id: 7
+    release:
+      thumb: [0.261602, -1.571, -0.436, 0.0]
+      index: [-0.25, 0.0, 0.0, 0.0]
+      middle: [-0.08, 0.0, 0.0, 0.0]
+      ring: [0.08, 0.0, 0.0, 0.0]
+      little: [0.25, 0.0, 0.0, 0.0]
+    grasp:
+      thumb: [0.615602, -1.501, 0.962, 0.838]
+      index: [-0.25, 1.815, 0.949, 0.0]
+      middle: [-0.08, 1.396, 1.186, 0.0]
+      ring: [0.08, 1.257, 1.117, 0.0]
+      little: [0.25, 1.141, 1.257, 0.0]

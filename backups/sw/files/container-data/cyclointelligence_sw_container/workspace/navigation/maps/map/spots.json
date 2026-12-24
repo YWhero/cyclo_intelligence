@@ -1,0 +1,22 @@
+{
+  "map_name": "map",
+  "schema_version": 1,
+  "spots": [
+    {
+      "id": "Waypoint_1_9376852d",
+      "label": "Waypoint 1",
+      "linked_bt_tree": "",
+      "map_name": "map",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": 0.17512500010896914,
+        "y": 1.2296136364325638,
+        "yaw": 0.0
+      }
+    }
+  ]
+}

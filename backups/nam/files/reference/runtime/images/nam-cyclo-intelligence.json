@@ -1,0 +1,33 @@
+{
+  "tag": "nam:cyclo-intelligence",
+  "id": "sha256:f7c167faa556442dc24bbccea61f457375d17c6da321b769aad7fe086378b091",
+  "architecture": "arm64",
+  "revision": "11800ba49ff2f52342ba520138759a9e8bf56153",
+  "config": {
+    "Entrypoint": [
+      "/init"
+    ],
+    "Cmd": null,
+    "WorkingDir": "/root/ros2_ws",
+    "User": "root",
+    "Image": null,
+    "ExposedPorts": null,
+    "env": {
+      "CUDA_HOME": "/usr/local/cuda",
+      "NVIDIA_VISIBLE_DEVICES": "all",
+      "NVIDIA_DRIVER_CAPABILITIES": "all",
+      "CUDA_ARCHITECTURES": "87",
+      "LD_LIBRARY_PATH": "/usr/local/cuda/compat:/usr/local/cuda/lib64:",
+      "TORCH_CUDA_ARCH_LIST": "8.7",
+      "ROS_DISTRO": "jazzy",
+      "DOCKER_USER": "dockeruser",
+      "DOCKER_UID": "",
+      "DOCKER_GID": "",
+      "WORKSPACE": "/docker-ros/ws",
+      "CMAKE_BUILD_PARALLEL_LEVEL": "4",
+      "MAKEFLAGS": "-j4",
+      "COLCON_WS": "/root/ros2_ws",
+      "PYTHONPATH": "/opt/cyclo_manager:"
+    }
+  }
+}

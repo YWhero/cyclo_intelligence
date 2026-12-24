@@ -1,0 +1,263 @@
+// Copyright 2026 ROBOTIS CO., LTD.
+// Licensed under the Apache License, Version 2.0.
+import ROSLIB from "roslib";
+
+const STATE_MAX_AGE_MS = 750;
+const CONTROLLER_MAX_AGE_MS = 2000;
+
+export function connectedTopic(options) {
+  const topic = new ROSLIB.Topic({ ...options, reconnect_on_close: false });
+  // roslib 1.4.1 leaves callOnConnection unbound when reconnect_on_close=false.
+  // Keep the Ros receiver and refuse deferred subscribe/advertise operations.
+  topic.callForSubscribeAndAdvertise = (message) => {
+    if (options.ros.isConnected) options.ros.callOnConnection(message);
+  };
+  return topic;
+}
+
+// Owns only subscriptions/publishers; never closes the shared rosbridge connection.
+// A press sends finite, short trajectories based on measured positions. Commands
+// are never queued waiting for a connection and do not resume after reconnect.
+export class JointTeleopClient {
+  constructor(ros, config, now = () => performance.now()) {
+    this.config = config;
+    this.ros = ros;
+    this.now = now;
+    this.positions = null;
+    this.stateAt = -Infinity;
+    this.controllerAt = -Infinity;
+    this.controllerState = "unknown";
+    this.lastPoll = -Infinity;
+    this.pollId = 0;
+    this.active = false;
+    this.direction = null;
+    this.closed = false;
+    this.failure = "";
+    this.otherCommandAt = -Infinity;
+    this.knownCommandAt = -Infinity;
+    this.modelActive = false;
+    this.bringdownActive = false;
+    this.prioritySubscriptions = [
+      ["/control/model_active", "modelActive"],
+      ["/control/bringdown_active", "bringdownActive"],
+    ].map(([name, flag]) => {
+      const topic = connectedTopic({ ros, name, messageType: "std_msgs/msg/Bool",
+        queue_length: 1, reconnect_on_close: false });
+      topic.subscribe((message) => {
+        if (this.closed) return;
+        // Model start waits for these publishers to release, so finish the
+        // current UI motion with a hold before handing over ownership.
+        if (message.data === true && !this[flag]) this.deactivate();
+        this[flag] = message.data === true;
+      });
+      return topic;
+    });
+    this.owner = `mission_canvas_${config.id}_${Math.random().toString(36).slice(2)}`;
+    this.activePublisher = connectedTopic({
+      ros, name: `/control/mapping_active/${config.id}`, messageType: "std_msgs/msg/Bool",
+      reconnect_on_close: false,
+    });
+    this.publisher = connectedTopic({
+      ros, name: config.topic, messageType: "trajectory_msgs/msg/JointTrajectory", reconnect_on_close: false,
+    });
+    this.subscription = connectedTopic({
+      ros, name: "/joint_states", messageType: "sensor_msgs/msg/JointState",
+      throttle_rate: 50, queue_length: 1, reconnect_on_close: false,
+    });
+    this.subscription.subscribe((message) => {
+      if (this.closed) return;
+      this.positions = config.positions(message);
+      this.stateAt = this.now();
+      if (this.blocker()) this.deactivate();
+    });
+    this.commandSubscription = connectedTopic({
+      ros, name: config.commandTopic || config.topic,
+      messageType: "trajectory_msgs/msg/JointTrajectory",
+      queue_length: 1, reconnect_on_close: false,
+    });
+    this.commandSubscription.subscribe((message) => {
+      if (this.closed) return;
+      const frame = message.header?.frame_id;
+      if (frame === this.owner || config.ignoredCommandFrames?.includes(frame)) {
+        this.knownCommandAt = this.now();
+        return;
+      }
+      this.otherCommandAt = this.now();
+      this.deactivate(false);
+    });
+    this.service = new ROSLIB.Service({
+      ros, name: "/controller_manager/list_controllers", serviceType: "controller_manager_msgs/srv/ListControllers",
+    });
+  }
+
+  blocker() {
+    if (this.closed || !this.ros.isConnected) return "ROS disconnected";
+    if (this.failure) return this.failure;
+    if (this.bringdownActive) return "Bringdown is active";
+    if (this.modelActive) return "Model inference is active";
+    if (this.now() - this.otherCommandAt < 1000) return `Another ${this.config.id} control source is active`;
+    if (this.config.requireKnownCommand && this.now() - this.knownCommandAt > 1000) {
+      return `Waiting for leader ${this.config.id} command stream`;
+    }
+    if (!this.positions || this.now() - this.stateAt > STATE_MAX_AGE_MS) return `Waiting for fresh ${this.config.id} joint states`;
+    // Measured positions outside UI bounds do not block manual recovery.
+    // moveTo still validates destination limits before sending a preset/max move.
+    if (this.now() - this.controllerAt > CONTROLLER_MAX_AGE_MS) return `Waiting for ${this.config.id} controller status`;
+    if (this.controllerState !== "active") return `${this.config.label} controller ${this.controllerState}`;
+    return "";
+  }
+
+  pollController() {
+    const at = this.now();
+    if (!this.ros.isConnected || at - this.lastPoll < 1000) return;
+    this.lastPoll = at;
+    this.clearControllerRequest();
+    this.pendingServiceId = `call_service:${this.service.name}:${this.ros.idCounter + 1}`;
+    const id = ++this.pollId;
+    const valid = () => !this.closed && this.ros.isConnected && id === this.pollId && this.now() - at < 1000;
+    try {
+      this.service.callService(new ROSLIB.ServiceRequest({}), (response) => {
+        if (!valid()) return;
+        this.pendingServiceId = null;
+        this.controllerState = response.controller?.find((item) => item.name === this.config.controller)?.state || "unavailable";
+        this.controllerAt = this.now();
+        if (this.blocker()) this.deactivate();
+      }, () => {
+        if (!valid()) return;
+        this.pendingServiceId = null;
+        this.controllerState = "unavailable";
+        this.controllerAt = this.now();
+        this.deactivate();
+      });
+    } catch (_error) {
+      this.controllerState = "unavailable";
+      this.controllerAt = this.now();
+      this.deactivate();
+    }
+  }
+
+  clearControllerRequest() {
+    if (this.pendingServiceId) this.ros.removeAllListeners?.(this.pendingServiceId);
+    this.pendingServiceId = null;
+  }
+
+  snapshot() {
+    return { positions: this.positions, reason: this.blocker(), active: this.active, direction: this.direction };
+  }
+
+  activate() {
+    if (this.blocker()) return false;
+    this.active = true;
+    this.activePublisher.publish(new ROSLIB.Message({ data: true }));
+    return true;
+  }
+
+  publish(direction) {
+    // Synchronous check: no asynchronous reconnect may release an old command.
+    if (this.blocker()) return false;
+    try {
+      const message = this.config.trajectory(this.positions, direction);
+      message.header = { stamp: { sec: 0, nanosec: 0 }, frame_id: this.owner };
+      this.publisher.publish(new ROSLIB.Message(message));
+      return true;
+    } catch (_error) {
+      this.failure = `${this.config.label} command failed — reconnect before retrying`;
+      this.active = false;
+      this.direction = null;
+      return false;
+    }
+  }
+
+  start(direction) {
+    if (!this.active || !this.config.directions[direction] || this.blocker()) return false;
+    this.oneShotTarget = null;
+    this.direction = direction;
+    this.lastCommand = this.now();
+    return this.publish(direction);
+  }
+
+  moveTo(target, seconds, label) {
+    if (!this.active || this.blocker() || !Array.isArray(target) ||
+        target.length !== this.positions.length || !Number.isFinite(seconds) || seconds <= 0 ||
+        target.some((v, i) => !Number.isFinite(v) || v < this.config.limits[i][0] || v > this.config.limits[i][1])) return false;
+    const duration = Math.max(0.3, seconds);
+    const message = {
+      header: { stamp: { sec: 0, nanosec: 0 }, frame_id: this.owner },
+      joint_names: this.config.joints,
+      // Position-only endpoints select linear interpolation in the controller.
+      points: [
+        { positions: [...this.positions], time_from_start: { sec: 0, nanosec: 0 } },
+        { positions: [...target], time_from_start: {
+          sec: Math.floor(duration), nanosec: Math.round((duration % 1) * 1e9),
+        } },
+      ],
+    };
+    if (message.points[1].time_from_start.nanosec === 1000000000) {
+      message.points[1].time_from_start.sec += 1;
+      message.points[1].time_from_start.nanosec = 0;
+    }
+    try {
+      this.publisher.publish(new ROSLIB.Message(message));
+      this.direction = label;
+      this.oneShotTarget = [...target];
+      this.motionExpectedEnd = this.now() + duration * 1000;
+      this.motionEndsAt = this.motionExpectedEnd + 2000;
+      return true;
+    } catch (_error) {
+      this.failure = `${this.config.label} command failed — reconnect before retrying`;
+      this.deactivate(false);
+      return false;
+    }
+  }
+
+  stop() {
+    const moving = this.direction;
+    this.direction = null;
+    this.oneShotTarget = null;
+    if (moving) this.publish(null);
+  }
+
+  deactivate(sendStop = true) {
+    if (sendStop) this.stop();
+    else { this.direction = null; this.oneShotTarget = null; }
+    this.active = false;
+    if (this.ros.isConnected) this.activePublisher.unadvertise();
+    // Release the publisher so the follower's startup gate is not blocked by
+    // an idle, deactivated panel. Never queue cleanup waiting for reconnect.
+    if (this.ros.isConnected) this.publisher.unadvertise();
+  }
+
+  tick() {
+    if (this.closed) return;
+    this.pollController();
+    if (this.blocker()) this.deactivate();
+    if (this.oneShotTarget) {
+      const tolerance = this.config.goalTolerance || .01;
+      if (this.now() >= this.motionExpectedEnd &&
+          this.positions?.every((v, i) => Math.abs(v - this.oneShotTarget[i]) <= tolerance)) {
+        this.direction = null;
+        this.oneShotTarget = null;
+      } else if (this.now() > this.motionEndsAt) {
+        this.stop();
+        this.failure = `${this.config.label} did not reach its target`;
+        this.deactivate(false);
+      }
+    }
+    if (this.active && this.direction && !this.oneShotTarget && this.now() - this.lastCommand >= 150) {
+      this.lastCommand = this.now();
+      this.publish(this.direction);
+    }
+    if (this.active) this.activePublisher.publish(new ROSLIB.Message({ data: true }));
+  }
+
+  dispose() {
+    this.deactivate();
+    this.closed = true;
+    this.clearControllerRequest();
+    this.subscription.unsubscribe();
+    this.commandSubscription.unsubscribe();
+    this.prioritySubscriptions.forEach((topic) => topic.unsubscribe());
+    this.publisher.unadvertise();
+    this.activePublisher.unadvertise();
+  }
+}

@@ -1,0 +1,115 @@
+{
+  "global_bt": "global.xml",
+  "map_name": "map_1102",
+  "metadata": {
+    "behavior_node_count": 0,
+    "delivery_plan": {
+      "capacity": 2,
+      "enabled": false,
+      "goals": [
+        {
+          "quantity": 2,
+          "waypoint_id": "Waypoint_2_8fc9629a"
+        },
+        {
+          "quantity": 3,
+          "waypoint_id": "Waypoint_3_7ed9af28"
+        }
+      ],
+      "object_name": "white object",
+      "return_to_source": true,
+      "single_arm": "right",
+      "source_id": "Waypoint_1_bb36c339",
+      "strategy": "round_trip",
+      "task_mode": "by_arms",
+      "task_variants": {},
+      "version": 2
+    },
+    "mission_flow": {
+      "edges": [
+        {
+          "id": "mission_flow_Waypoint_1_c0b2580a_Waypoint_2_a0596ea6_0",
+          "routeStep": 0,
+          "source": "Waypoint_1_c0b2580a",
+          "target": "Waypoint_2_a0596ea6"
+        },
+        {
+          "id": "mission_flow_Waypoint_2_a0596ea6_Waypoint_1_c0b2580a_1",
+          "routeStep": 1,
+          "source": "Waypoint_2_a0596ea6",
+          "target": "Waypoint_1_c0b2580a"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "Waypoint_1_c0b2580a",
+          "position": {
+            "x": 300,
+            "y": 72
+          }
+        },
+        {
+          "id": "Waypoint_2_a0596ea6",
+          "position": {
+            "x": 520,
+            "y": 72
+          }
+        }
+      ]
+    },
+    "reasoning_mission_id": "463031aa-0bf1-43f3-91a6-5bd877efb0ee",
+    "route_repeat_count": 0,
+    "source": "mission_canvas"
+  },
+  "mission_name": "default",
+  "revision": 38,
+  "schema_version": 2,
+  "waypoints": [
+    {
+      "id": "Waypoint_1_c0b2580a",
+      "label": "Waypoint 1",
+      "local_bt": "locals/waypoint_1_2/main.xml",
+      "local_bt_files": [
+        "locals/waypoint_1_2/main.xml"
+      ],
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_1_2/main.xml",
+        "local_bt": "locals/waypoint_1_2/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_1_2/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.0692830789490065,
+        "y": -0.0875479029249649,
+        "yaw": 0.03128117135297981
+      }
+    },
+    {
+      "id": "Waypoint_2_a0596ea6",
+      "label": "Waypoint 2",
+      "local_bt": "locals/waypoint_2/main.xml",
+      "local_bt_files": [
+        "locals/waypoint_2/main.xml"
+      ],
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_2/main.xml",
+        "local_bt": "locals/waypoint_2/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_2/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.7876374628551516,
+        "y": 0.5794687593517488,
+        "yaw": 3.1399583604263768
+      }
+    }
+  ]
+}

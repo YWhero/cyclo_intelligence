@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <Sequence name="GlobalMission">
+      <MissionStep
+        name="Step_1_Waypoint_2"
+        waypoint_id="Waypoint_2_220261a2"
+        label="Waypoint 2"
+        local_bt="locals/waypoint_2/main.xml"
+        x="0.250447"
+        y="-1.229646"
+        yaw="-0.198509"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

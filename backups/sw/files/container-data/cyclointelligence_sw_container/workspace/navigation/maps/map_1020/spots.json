@@ -1,0 +1,207 @@
+{
+  "map_name": "map_1020",
+  "schema_version": 1,
+  "spots": [
+    {
+      "id": "Waypoint_1_a546fd8f",
+      "label": "Waypoint 1",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_1_3/main.xml",
+        "local_bt": "locals/waypoint_1_3/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_1_3/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.2590969491699709,
+        "y": 0.40696306915567,
+        "yaw": -3.126432584841894
+      }
+    },
+    {
+      "id": "Waypoint_2_3a57cf33",
+      "label": "Waypoint 2",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_2/main.xml",
+        "local_bt": "locals/waypoint_2/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_2/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.26434290842475167,
+        "y": -1.0732948342074715,
+        "yaw": 0.10189765338170867
+      }
+    },
+    {
+      "id": "Waypoint_2_2c843588",
+      "label": "Waypoint 2",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.28232912183930464,
+        "y": -0.10686528375079084,
+        "yaw": 0.0700808480679528
+      }
+    },
+    {
+      "id": "Waypoint_2_331bd242",
+      "label": "Waypoint 2",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.24186247477323158,
+        "y": -0.06872453001224738,
+        "yaw": 0.07743368969242997
+      }
+    },
+    {
+      "id": "Waypoint_3_4a3f46c1",
+      "label": "Waypoint 3",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": 0.07294311643875473,
+        "y": 0.23011684321993597,
+        "yaw": 0.0
+      }
+    },
+    {
+      "id": "Waypoint_3_33b2bdd0",
+      "label": "Waypoint 4",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_3_2/main.xml",
+        "local_bt": "locals/waypoint_3_2/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_3_2/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.41769543799288705,
+        "y": 0.8229753149797017,
+        "yaw": -3.0782262832375715
+      }
+    },
+    {
+      "id": "Waypoint_4_be4b812c",
+      "label": "Waypoint 5",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_4/main.xml",
+        "local_bt": "locals/waypoint_4/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_4/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.5488355055652863,
+        "y": 1.1500294718350912,
+        "yaw": -3.1317965261949055
+      }
+    },
+    {
+      "id": "Waypoint_5_5686a7fa",
+      "label": "Waypoint 2",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_5/main.xml",
+        "local_bt": "locals/waypoint_5/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_5/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.3107238969847296,
+        "y": 0.5065188877331925,
+        "yaw": 0.03171104777274443
+      }
+    },
+    {
+      "id": "Waypoint_4_c3c20f3a",
+      "label": "Waypoint 4",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.48555306290320455,
+        "y": 0.7964480300469691,
+        "yaw": -3.0723272705173987
+      }
+    },
+    {
+      "id": "Waypoint_2_4a9105ac",
+      "label": "Waypoint 2",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.3675171074593914,
+        "y": 0.8303445133720675,
+        "yaw": -3.0812987597078014
+      }
+    },
+    {
+      "id": "Waypoint_4_ccc89ab3",
+      "label": "Waypoint 4",
+      "linked_bt_tree": "",
+      "map_name": "map_1020",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.23400449735915949,
+        "y": -0.8140851473582362,
+        "yaw": -1.4691023092077373
+      }
+    }
+  ]
+}

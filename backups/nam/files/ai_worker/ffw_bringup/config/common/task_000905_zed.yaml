@@ -1,0 +1,9 @@
+# Task905 training camera contract. Exposure/WB remain automatic: reference values unknown.
+/**:
+  ros__parameters:
+    general.grab_resolution: HD720
+    general.grab_frame_rate: 15
+    general.pub_resolution: NATIVE
+    general.pub_frame_rate: 15.0
+    video.auto_exposure_gain: true
+    video.auto_whitebalance: true

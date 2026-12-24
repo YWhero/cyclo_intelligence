@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <Sequence name="Sequence_1">
+      <JointControl name="JointControl_1"
+        enable_head="true"
+        head_positions="0.190214, 0.004602"
+        enable_arms="true"
+        left_joint_names="arm_l_joint1, arm_l_joint2, arm_l_joint3, arm_l_joint4, arm_l_joint5, arm_l_joint6, arm_l_joint7"
+        left_positions="0.348202, 0.061335, -0.081301, -1.946598, 0.174838, -1.569969, -0.059781"
+        right_joint_names="arm_r_joint1, arm_r_joint2, arm_r_joint3, arm_r_joint4, arm_r_joint5, arm_r_joint6, arm_r_joint7"
+        right_positions="0.429479, 0, 0.010702, -1.935884, -0.006903, -1.569981, -0.218531"
+        enable_hands="true"
+        left_hand_positions="-0.029146, 1.510971, 0.004602, -0.00767, -0.084369, 0.016874, 0.02301, 0.013806, -0.072097, -0.012272, 0.021476, 0.013806, -0.039884, 0.02301, 0.021476, 0.018408, -0.081301, -0.02301, 0.026078, 0.009204"
+        right_hand_positions="0.019942, -1.515573, 0.018408, 0, 0.090505, -0.00767, 0.024544, 0.012272, 0.082835, -0.029146, 0.02301, 0.00767, 0.053689, 0.004602, 0.019942, 0.01534, 0.059825, -0.019942, 0.018408, 0.016874"
+        enable_lift="true"
+        lift_position="0"
+        duration="2.0"/>
+      <JointControl name="JointControl_2"
+        enable_head="false"
+        head_positions="0.190214, 0.004602"
+        enable_arms="false"
+        left_joint_names="arm_l_joint1, arm_l_joint2, arm_l_joint3, arm_l_joint4, arm_l_joint5, arm_l_joint6, arm_l_joint7"
+        left_positions="0.348202, 0.061335, -0.081301, -1.946598, 0.174838, -1.569957, -0.059781"
+        right_joint_names="arm_r_joint1, arm_r_joint2, arm_r_joint3, arm_r_joint4, arm_r_joint5, arm_r_joint6, arm_r_joint7"
+        right_positions="0.429479, 0, 0.010702, -1.935884, -0.006903, -1.569981, -0.218531"
+        enable_hands="false"
+        left_hand_positions="-0.029146, 1.510971, 0.004602, -0.00767, -0.084369, 0.016874, 0.02301, 0.013806, -0.072097, -0.012272, 0.021476, 0.013806, -0.039884, 0.02301, 0.021476, 0.018408, -0.081301, -0.02301, 0.026078, 0.009204"
+        right_hand_positions="0.019942, -1.515573, 0.018408, 0, 0.090505, -0.00767, 0.024544, 0.012272, 0.082835, -0.029146, 0.02301, 0.00767, 0.053689, 0.004602, 0.019942, 0.01534, 0.059825, -0.019942, 0.018408, 0.016874"
+        enable_lift="true"
+        lift_position="-0.10619"
+        duration="1.0"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

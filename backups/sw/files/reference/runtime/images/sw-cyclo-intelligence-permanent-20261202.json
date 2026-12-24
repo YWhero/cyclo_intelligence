@@ -1,0 +1,44 @@
+{
+  "tag": "sw:cyclo-intelligence-permanent-20261202",
+  "id": "sha256:382d9760d8a4624230f73a18b6d283e665ab703d6a10061a783ed3a2b6fc6527",
+  "architecture": "arm64",
+  "revision": "4cc28ee205d600ee01a8a32aa7488217fe9477ec",
+  "config": {
+    "Entrypoint": [
+      "/init"
+    ],
+    "Cmd": null,
+    "WorkingDir": "/root/ros2_ws",
+    "User": "root",
+    "Image": null,
+    "ExposedPorts": null,
+    "env": {
+      "CUDA_ARCHITECTURES": "87",
+      "CYCLO_BT_EXAMPLE_TREES_DIR": "/root/ros2_ws/install/orchestrator/share/orchestrator/bt/trees",
+      "QT_X11_NO_MITSHM": "1",
+      "CYCLO_UI_PORT": "7080",
+      "CYCLO_VIDEO_SERVER_PORT": "7082",
+      "CUDA_HOME": "/usr/local/cuda",
+      "PYTHONPATH": "/opt/cyclo_manager:",
+      "DISPLAY": "localhost:10.0",
+      "NVIDIA_VISIBLE_DEVICES": "all",
+      "CYCLO_NAVIGATION_DATA_DIR": "/workspace/navigation",
+      "ROS_DISTRO": "jazzy",
+      "DOCKER_GID": "",
+      "WORKSPACE": "/docker-ros/ws",
+      "NVIDIA_DRIVER_CAPABILITIES": "all",
+      "DOCKER_UID": "",
+      "CYCLO_SUPERVISOR_API_PORT": "7100",
+      "TORCH_CUDA_ARCH_LIST": "8.7",
+      "CMAKE_BUILD_PARALLEL_LEVEL": "4",
+      "INFERENCE_LOAD_TIMEOUT_SEC": "7200",
+      "DOCKER_USER": "dockeruser",
+      "COLCON_WS": "/root/ros2_ws",
+      "LD_LIBRARY_PATH": "/usr/local/cuda/compat:/usr/local/cuda/lib64:",
+      "CYCLO_BT_TREES_DIR": "/workspace/bt/trees",
+      "MAKEFLAGS": "-j4",
+      "CYCLO_ROSBRIDGE_PORT": "7090",
+      "CYCLO_WEB_VIDEO_SERVER_PORT": "7085"
+    }
+  }
+}

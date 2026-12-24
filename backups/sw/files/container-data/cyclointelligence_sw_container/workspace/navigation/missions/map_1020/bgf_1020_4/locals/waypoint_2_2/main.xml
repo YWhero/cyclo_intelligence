@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+  <BehaviorTree ID="MainTree">
+    <Sequence name="Sequence_1">
+      <ArucoDock name="ArucoDock_1"
+        marker_id="11"
+        marker_size="0.115"
+        target_distance="0.35"
+        position_tolerance="0.05"
+        yaw_tolerance="0.03"
+        max_speed="0.08"
+        max_yaw_rate="0.07"
+        timeout="120.0"
+        lost_timeout="3.0"
+        stable_seconds="0.7"
+        min_speed="0.035"
+        min_yaw_rate="0.04"
+        cmd_vel_topic="/cmd_vel"
+        scan_topic="/scan"
+        odom_topic="/odom"
+        base_frame="base_link"
+        image_mode="raw"
+        footprint_profile="sg2_autonomy_base"
+        camera_profile="VGA"/>
+      <Wait name="Wait_1" duration="5.0"/>
+      <JointControl name="JointControl_1"
+        enable_head="true"
+        head_positions="0.688757, 0"
+        enable_arms="false"
+        left_joint_names="arm_l_joint1, arm_l_joint2, arm_l_joint3, arm_l_joint4, arm_l_joint5, arm_l_joint6, arm_l_joint7"
+        left_positions="0.240811, 0.01226, 0.352804, -0.299126, -0.368155, -0.271515, 0.020706"
+        right_joint_names="arm_r_joint1, arm_r_joint2, arm_r_joint3, arm_r_joint4, arm_r_joint5, arm_r_joint6, arm_r_joint7"
+        right_positions="0.340532, -0.184078, -0.222427, -0.262311, 0.241578, -0.223194, -0.128849"
+        enable_lift="true"
+        lift_position="0"
+        duration="2.0"/>
+      <JointControl name="JointControl_2"
+        enable_head="false"
+        head_positions="-0.227029, 0"
+        enable_arms="true"
+        left_joint_names="arm_l_joint1, arm_l_joint2, arm_l_joint3, arm_l_joint4, arm_l_joint5, arm_l_joint6, arm_l_joint7"
+        left_positions="-0.070539, 0, -0.104311, -2.607743, -0.207087, 1.092949, -0.119613"
+        right_joint_names="arm_r_joint1, arm_r_joint2, arm_r_joint3, arm_r_joint4, arm_r_joint5, arm_r_joint6, arm_r_joint7"
+        right_positions="-0.093573, -0.050597, 0.072061, -2.58169, 0.082787, 1.051508, 0.066721"
+        enable_lift="false"
+        lift_position="0"
+        duration="2.0"/>
+      <Wait name="Wait_2" duration="3.0"/>
+      <DockRetreat name="DockRetreat_1"
+        distance="0.2"
+        speed="0.06"
+        timeout="30.0"
+        scan_topic="/scan"
+        odom_topic="/odom"
+        cmd_vel_topic="/cmd_vel"
+        base_frame="base_link"
+        footprint_profile="sg2_autonomy_base"/>
+      <JointControl name="JointControl_3"
+        enable_head="true"
+        head_positions="-0.227029, 0"
+        enable_arms="true"
+        left_joint_names="arm_l_joint1, arm_l_joint2, arm_l_joint3, arm_l_joint4, arm_l_joint5, arm_l_joint6, arm_l_joint7"
+        left_positions="0.348202, 0.061323, -0.081301, -1.946598, 0.174838, -1.569969, -0.059812"
+        right_joint_names="arm_r_joint1, arm_r_joint2, arm_r_joint3, arm_r_joint4, arm_r_joint5, arm_r_joint6, arm_r_joint7"
+        right_positions="0.429479, 0, 0.010714, -1.935884, -0.006903, -1.569981, -0.218531"
+        enable_lift="false"
+        lift_position="0.0"
+        duration="4"/>
+    </Sequence>
+  </BehaviorTree>
+</root>

@@ -1,0 +1,16 @@
+FROM nam:cyclo-intelligence
+USER root
+RUN /opt/venv/bin/python -m pip install 'eclipse-zenoh>=1.6,<1.7' 'rosbags>=0.11' GitPython json5 pytest
+COPY vitacformer/prepare_message_cache.sh /tmp/prepare_message_cache.sh
+RUN bash /tmp/prepare_message_cache.sh /opt/vitacformer/ros_messages
+RUN rm -rf /etc/s6-overlay/s6-rc.d && mkdir -p /etc/s6-overlay/s6-rc.d
+COPY common/s6-services/ /etc/s6-overlay/s6-rc.d/
+ENV PATH=/opt/venv/bin:$PATH
+ENV PYTHONPATH=/app:/policy_runtime:/zenoh_sdk:/robot_client_sdk:/action_chunk_processing_sdk
+ENV POLICY_BACKEND=vitacformer POLICY_ENGINE_MODULE=vitacformer_engine
+ENV ZENOH_SDK_PATH=/zenoh_sdk ROBOT_CLIENT_SDK_PATH=/robot_client_sdk ACTION_CHUNK_PROCESSING_SDK_PATH=/action_chunk_processing_sdk ORCHESTRATOR_CONFIG_PATH=/orchestrator_config
+ENV ZENOH_ROS2_SDK_CACHE=/opt/vitacformer/ros_messages
+ENV VITACFORMER_EXECUTION_HORIZON=20 ACTION_REQUEST_MODE=async INFERENCE_HZ=30 CONTROL_HZ=100 TARGET_CHUNK_SIZE=none POSTPROCESS_ACTIONS=true ACTION_ALIGNMENT_MODE=l2 CHUNK_ALIGN_WINDOW_S=0.3 REFILL_MARGIN_S=0.55 GET_ACTION_TIMEOUT_S=10.0
+ENV ROS_DOMAIN_ID=30 RMW_IMPLEMENTATION=rmw_zenoh_cpp
+WORKDIR /app
+ENTRYPOINT ["/init"]

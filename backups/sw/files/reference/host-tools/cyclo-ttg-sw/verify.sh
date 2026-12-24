@@ -1,0 +1,1 @@
+docker exec -i cyclointelligence_sw_container bash -c 'source /root/ros2_ws/install/setup.bash; cd /root/ros2_ws/src/cyclo_intelligence; export ROS_DOMAIN_ID=183 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST PYTHONDONTWRITEBYTECODE=1; PYTHONPATH="$PWD/cyclo_brain/policy/common/runtime:$PWD/docker:$PYTHONPATH" python3 -' < ~/cyclo-ttg-sw/verify.py

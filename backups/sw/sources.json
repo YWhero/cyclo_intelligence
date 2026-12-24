@@ -1,0 +1,95 @@
+{
+  "ai_worker": {
+    "branch": "main",
+    "gitlinks": {},
+    "head": "0b2fa1ec4852c1d83da674f2267f9d0b08a68984",
+    "url": "https://github.com/ROBOTIS-GIT/ai_worker.git"
+  },
+  "container-data/cyclointelligence_sw_container/workspace/DA-Fusion": {
+    "branch": "main",
+    "gitlinks": {},
+    "head": "c5bf9e0395c11ed1c2fbb2b88e7d0589a90df570",
+    "url": "https://github.com/teamROBI/DA-Fusion.git"
+  },
+  "container-data/cyclointelligence_sw_container/workspace/DA-Fusion/dafusion/third_party/detectron2": {
+    "branch": "main",
+    "gitlinks": {},
+    "head": "247691a1c292654867deb35cabb27f18d75a1363",
+    "url": "https://github.com/facebookresearch/detectron2.git"
+  },
+  "cyclo_intelligence": {
+    "branch": "feature-demo-prep",
+    "gitlinks": {
+      "cyclo_brain/policy/groot/Isaac-GR00T": "a58fb48d005d0a8a35d652a88f1d25239db66dc2",
+      "cyclo_brain/policy/groot/runtime/standard_n17": "e81d02b5c561dfafd0556f2a4a602016e670920c",
+      "cyclo_brain/policy/lerobot/lerobot": "240b4a0314ae0879cdd928c7f4bdc1eee9a01b3b",
+      "cyclo_brain/sdk/zenoh_ros2_sdk": "be2c4d4595305a9c282fca09820a8b3bfb8076a3"
+    },
+    "head": "34d9cc3c53ac6b2883161036aa264c1131ae1a2d",
+    "url": "https://github.com/ROBOTIS-GIT/cyclo_intelligence.git"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T": {
+    "branch": "",
+    "gitlinks": {
+      "external_dependencies/LIBERO": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+      "external_dependencies/SimplerEnv": "8a2d286c926c1371927caa7651a412b4cc331756",
+      "external_dependencies/robocasa": "d89d481ce9c76da7f179466981676e268aa842e5",
+      "external_dependencies/robocasa-gr1-tabletop-tasks": "4840e671596f93ca03651524b9f72ffb1aadfeff"
+    },
+    "head": "822fe7aceb27a62df60b054bc9521b5b3880da54",
+    "url": "https://github.com/DonggeonKim1012/Isaac-GR00T.git"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T/external_dependencies/LIBERO": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+    "reference_only": true,
+    "url": "https://github.com/Lifelong-Robot-Learning/LIBERO.git"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T/external_dependencies/SimplerEnv": {
+    "branch": "",
+    "gitlinks": {
+      "ManiSkill2_real2sim": "c2a9e87c186300b694da6f2497dd68d2c347a4b7"
+    },
+    "head": "8a2d286c926c1371927caa7651a412b4cc331756",
+    "reference_only": true,
+    "url": "https://github.com/squarefk/SimplerEnv.git"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T/external_dependencies/robocasa": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "d89d481ce9c76da7f179466981676e268aa842e5",
+    "reference_only": true,
+    "url": "https://github.com/squarefk/robocasa"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T/external_dependencies/robocasa-gr1-tabletop-tasks": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "4840e671596f93ca03651524b9f72ffb1aadfeff",
+    "reference_only": true,
+    "url": "https://github.com/robocasa/robocasa-gr1-tabletop-tasks"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/runtime/standard_n17": {
+    "branch": "",
+    "gitlinks": {
+      "external_dependencies/LIBERO": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+      "external_dependencies/SimplerEnv": "8a2d286c926c1371927caa7651a412b4cc331756",
+      "external_dependencies/robocasa": "d89d481ce9c76da7f179466981676e268aa842e5",
+      "external_dependencies/robocasa-gr1-tabletop-tasks": "4840e671596f93ca03651524b9f72ffb1aadfeff"
+    },
+    "head": "e81d02b5c561dfafd0556f2a4a602016e670920c",
+    "url": "https://github.com/ROBOTIS-GIT/Isaac-GR00T-n1.7.git"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/lerobot/lerobot": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "240b4a0314ae0879cdd928c7f4bdc1eee9a01b3b",
+    "url": "https://github.com/ROBOTIS-GIT/lerobot-cyclo.git"
+  },
+  "cyclo_intelligence/cyclo_brain/sdk/zenoh_ros2_sdk": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "be2c4d4595305a9c282fca09820a8b3bfb8076a3",
+    "url": "https://github.com/ROBOTIS-GIT/zenoh_ros2_sdk.git"
+  }
+}

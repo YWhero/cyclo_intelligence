@@ -1,5 +1,7 @@
 # Cyclo Intelligence
 
+> **1109 내부 백업** · [복원 가이드](backups/README.md) · [BGF_Final](backups/bgf-final/README.md) · [SW](backups/sw/README.md) · [NAM](backups/nam/README.md)
+
 Cyclo Intelligence is a Physical AI platform for data recording, dataset
 conversion, policy training, inference, and robot execution with AI Worker.
 For detailed usage instructions, please refer to the documentation below.

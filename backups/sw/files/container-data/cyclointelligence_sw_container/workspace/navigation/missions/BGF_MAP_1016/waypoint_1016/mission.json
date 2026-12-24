@@ -1,0 +1,48 @@
+{
+  "global_bt": "global.xml",
+  "map_name": "BGF_MAP_1016",
+  "metadata": {
+    "behavior_node_count": 0,
+    "mission_flow": {
+      "edges": [],
+      "nodes": [
+        {
+          "id": "Waypoint_1_887c6102",
+          "position": {
+            "x": 300,
+            "y": 72
+          }
+        }
+      ]
+    },
+    "source": "mission_canvas"
+  },
+  "mission_name": "waypoint_1016",
+  "revision": 4,
+  "schema_version": 2,
+  "waypoints": [
+    {
+      "id": "Waypoint_1_887c6102",
+      "label": "Waypoint 1",
+      "local_bt": "locals/waypoint_1/main.xml",
+      "local_bt_files": [
+        "locals/waypoint_1/main.xml"
+      ],
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_1/main.xml",
+        "local_bt": "locals/waypoint_1/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_1/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.037075251634394166,
+        "y": 0.07412414788024964,
+        "yaw": -0.031943136224721606
+      }
+    }
+  ]
+}

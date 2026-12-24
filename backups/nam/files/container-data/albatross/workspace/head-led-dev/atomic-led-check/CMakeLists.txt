@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(atomic_led_check)
+find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_gtest REQUIRED)
+find_package(ffw_robot_manager REQUIRED)
+ament_add_gtest(led_regression test_mode_led.cpp)
+target_link_libraries(led_regression ffw_robot_manager::ffw_robot_manager)
+target_compile_features(led_regression PRIVATE cxx_std_20)

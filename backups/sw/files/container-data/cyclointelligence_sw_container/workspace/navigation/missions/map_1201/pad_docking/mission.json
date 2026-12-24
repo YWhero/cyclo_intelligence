@@ -1,0 +1,50 @@
+{
+  "global_bt": "global.xml",
+  "map_name": "map_1201",
+  "metadata": {
+    "behavior_node_count": 0,
+    "mission_flow": {
+      "edges": [],
+      "nodes": [
+        {
+          "id": "Waypoint_2_220261a2",
+          "position": {
+            "x": 520,
+            "y": 72
+          }
+        }
+      ]
+    },
+    "reasoning_mission_id": "06bd55b1-572d-4ed1-b8aa-0a5e5b2a8697",
+    "route_repeat_count": 0,
+    "source": "mission_canvas"
+  },
+  "mission_name": "pad_docking",
+  "revision": 87,
+  "schema_version": 2,
+  "waypoints": [
+    {
+      "id": "Waypoint_2_220261a2",
+      "label": "Waypoint 2",
+      "local_bt": "locals/waypoint_2/main.xml",
+      "local_bt_files": [
+        "locals/waypoint_2/main.xml"
+      ],
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_2/main.xml",
+        "local_bt": "locals/waypoint_2/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_2/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": 0.25044726357961233,
+        "y": -1.2296458078661,
+        "yaw": -0.1985085557378331
+      }
+    }
+  ]
+}

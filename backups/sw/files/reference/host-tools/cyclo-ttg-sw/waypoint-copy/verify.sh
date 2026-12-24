@@ -1,0 +1,1 @@
+docker exec -i cyclointelligence_sw_container bash -c 'source /root/ros2_ws/install/setup.bash; cd /root/ros2_ws/src/cyclo_intelligence; export PYTHONDONTWRITEBYTECODE=1; PYTHONPATH="$PWD/cyclo_brain/policy/common/runtime:$PWD/cyclo_brain/policy/groot:$PWD/docker:$PYTHONPATH" python3 -' < ~/cyclo-ttg-sw/waypoint-copy/verify.py

@@ -1,0 +1,11 @@
+{
+  "conditioning": "task",
+  "task_instructions": [
+    "right first tape",
+    "left second tape",
+    "right third tape",
+    "left fourth tape",
+    "right fifth tape",
+    "left sixth tape"
+  ]
+}

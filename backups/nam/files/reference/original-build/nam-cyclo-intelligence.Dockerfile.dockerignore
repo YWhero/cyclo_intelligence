@@ -1,0 +1,13 @@
+.git
+**/.git
+**/__pycache__
+**/node_modules
+build
+install
+log
+docker/workspace
+docker/huggingface
+docker/zenoh_cache
+cyclo_brain
+workspace
+models

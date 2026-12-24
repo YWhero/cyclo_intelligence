@@ -1,0 +1,29 @@
+{
+  "container": "dg-aiworker",
+  "workspace": "/root/ros2_ws",
+  "repositories": {
+    "ai_worker": {
+      "sha": "e1bc0aa0eda0acaefd34224c4395c1722425ca8d",
+      "status": "## feature/head-led...origin/feature/head-led [ahead 1]\n M ffw_bringup/config/ffw_sh5_rev1_follower/ffw_sh5_follower_initial_positions.yaml",
+      "diff_sha256": "7dacb53dd12012571d7b6a11da90ebc57d82e5a5f16274beb702a9320ab5ec38"
+    },
+    "robotis_interfaces": {
+      "sha": "96913575e695479b2c11726f60a81c7113eeec23",
+      "status": "## HEAD (no branch)",
+      "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "cyclo_control": {
+      "sha": "aae7ca85c7bac04b5b6a4811dbf70aa73d1fb370",
+      "status": "## HEAD (no branch)",
+      "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "robotis_hand": {
+      "sha": "63c5a17bb1c67e9599309879b93160297a841e19",
+      "status": "## HEAD (no branch)",
+      "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "robotis_hand_previous_sha": "d8399e606207e5dbf5beda0f433c435bac31ee1f",
+  "build_command": "colcon build --packages-up-to robotis_hand ffw_bringup ffw_robot_manager cyclo_control --parallel-workers 2 --cmake-clean-cache --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF",
+  "last_validation": "/workspace/head-led-dev/container-repair/release-rebuild/validation.json"
+}

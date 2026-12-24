@@ -1,0 +1,223 @@
+# Head override requested by user: [0.68, 0.0] rad; measured acceptance 0.02 rad.
+# Derived from recorded command targets, episodes 0,1,2,10,20.
+# No robot motion was performed during extraction. See task_initial_pose_provenance.json.
+/**:
+  arm_l_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+      - arm_l_joint1
+      - arm_l_joint2
+      - arm_l_joint3
+      - arm_l_joint4
+      - arm_l_joint5
+      - arm_l_joint6
+      - arm_l_joint7
+      step_names:
+      - step0
+      - task_start
+      step0:
+      - 1.57
+      - 0.0
+      - 0.0
+      - -2.8
+      - 0.0
+      - 0.0
+      - 0.0
+      duration: 5.0
+      position_tolerance: 0.1
+      velocity_tolerance: 0.01
+      action_topic: /arm_l_controller/follow_joint_trajectory
+      joint_states_topic: /joint_states
+      task_start:
+      - 0.1731840767691365
+      - 0.5112229033281745
+      - 0.17022385559172007
+      - -2.136392045676881
+      - 0.13808199865849932
+      - 0.06745898538311164
+      - -0.05138202585658705
+/**:
+  arm_r_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+      - arm_r_joint1
+      - arm_r_joint2
+      - arm_r_joint3
+      - arm_r_joint4
+      - arm_r_joint5
+      - arm_r_joint6
+      - arm_r_joint7
+      step_names:
+      - step0
+      - task_start
+      step0:
+      - 1.57
+      - 0.0
+      - 0.0
+      - -2.8
+      - 0.0
+      - 0.0
+      - 0.0
+      duration: 5.0
+      position_tolerance: 0.1
+      velocity_tolerance: 0.01
+      action_topic: /arm_r_controller/follow_joint_trajectory
+      joint_states_topic: /joint_states
+      task_start:
+      - 0.09199108317122394
+      - -0.5096768953786224
+      - -0.1442298580472742
+      - -2.0783640423728453
+      - -0.1891469965098237
+      - 0.0979349893697626
+      - -0.14058798417146912
+/**:
+  head_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+      - head_joint1
+      - head_joint2
+      step_names:
+      - task_start
+      duration: 5.0
+      position_tolerance: 0.02
+      velocity_tolerance: 0.01
+      action_topic: /head_controller/follow_joint_trajectory
+      joint_states_topic: /joint_states
+      task_start:
+      - 0.68
+      - 0.0
+/**:
+  lift_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+      - lift_joint
+      step_names:
+      - task_start
+      duration: 10.0
+      position_tolerance: 0.01
+      velocity_tolerance: 0.01
+      action_topic: /lift_controller/follow_joint_trajectory
+      joint_states_topic: /joint_states
+      task_start:
+      - 0.001424609375
+/**:
+  hand_r_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+      - finger_r_joint1
+      - finger_r_joint2
+      - finger_r_joint3
+      - finger_r_joint4
+      - finger_r_joint5
+      - finger_r_joint6
+      - finger_r_joint7
+      - finger_r_joint8
+      - finger_r_joint9
+      - finger_r_joint10
+      - finger_r_joint11
+      - finger_r_joint12
+      - finger_r_joint13
+      - finger_r_joint14
+      - finger_r_joint15
+      - finger_r_joint16
+      - finger_r_joint17
+      - finger_r_joint18
+      - finger_r_joint19
+      - finger_r_joint20
+      step_names:
+      - task_start
+      duration: 5.0
+      epsilon: 0.2
+      action_topic: /hand_r_controller/follow_joint_trajectory
+      joint_states_topic: /joint_states
+      task_start:
+      - 0.01073786551499234
+      - -1.5079031144917923
+      - 0.013805827090763945
+      - 0.004601942363450018
+      - 0.03374757733327716
+      - 0.004601942363450018
+      - 0.012271846302878142
+      - 0.012271846302878142
+      - 0.02761165418173439
+      - 0.0
+      - 0.01073786551499234
+      - 0.0030679615755642153
+      - 0.02147573103019207
+      - 0.00613592315133582
+      - 0.01073786551499234
+      - 0.004601942363450018
+      - 0.02300971181807787
+      - 0.0
+      - 0.012271846302878142
+      - 0.012271846302878142
+/**:
+  hand_l_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+      - finger_l_joint1
+      - finger_l_joint2
+      - finger_l_joint3
+      - finger_l_joint4
+      - finger_l_joint5
+      - finger_l_joint6
+      - finger_l_joint7
+      - finger_l_joint8
+      - finger_l_joint9
+      - finger_l_joint10
+      - finger_l_joint11
+      - finger_l_joint12
+      - finger_l_joint13
+      - finger_l_joint14
+      - finger_l_joint15
+      - finger_l_joint16
+      - finger_l_joint17
+      - finger_l_joint18
+      - finger_l_joint19
+      - finger_l_joint20
+      step_names:
+      - task_start
+      duration: 5.0
+      epsilon: 0.2
+      action_topic: /hand_l_controller/follow_joint_trajectory
+      joint_states_topic: /joint_states
+      task_start:
+      - -0.65501
+      - 1.549321
+      - -0.394233
+      - -0.056757
+      - -0.161068
+      - 1.063049
+      - 0.570641
+      - 0.748583
+      - -0.079767
+      - 1.156622
+      - 0.520019
+      - 0.685689
+      - 0.019942
+      - 1.145884
+      - 0.587515
+      - 0.713301
+      - 0.105845
+      - 0.895845
+      - 0.552233
+      - 0.875903
+/**:
+  swerve_steering_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+      - left_wheel_steer
+      - right_wheel_steer
+      - rear_wheel_steer
+      step_names:
+      - home
+      home:
+      - 0.0
+      - 0.0
+      - 0.0
+      duration: 10.0
+      position_tolerance: 0.1
+      velocity_tolerance: 0.01
+      action_topic: /swerve_steering_initial_position_controller/follow_joint_trajectory
+      joint_states_topic: /joint_states

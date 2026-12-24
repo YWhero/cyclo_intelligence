@@ -1,0 +1,33 @@
+{
+  "tag": "nam:ai-worker",
+  "id": "sha256:a3157f90753bf4f1aaccd9346e7527903a3c623d53f5c7754100cf20b85218a2",
+  "architecture": "arm64",
+  "revision": "078c04c09475fa04638f4b90014ed1e5e9e34165",
+  "config": {
+    "Entrypoint": [
+      "/init"
+    ],
+    "Cmd": null,
+    "WorkingDir": "/root/ros2_ws",
+    "User": "root",
+    "Image": null,
+    "ExposedPorts": null,
+    "env": {
+      "CUDA_HOME": "/usr/local/cuda",
+      "NVIDIA_VISIBLE_DEVICES": "all",
+      "NVIDIA_DRIVER_CAPABILITIES": "all",
+      "CUDA_ARCHITECTURES": "87",
+      "LD_LIBRARY_PATH": "/usr/lib/aarch64-linux-gnu/nvidia:/usr/local/cuda/compat:/usr/local/cuda/lib64:",
+      "TORCH_CUDA_ARCH_LIST": "8.7",
+      "ROS_DISTRO": "jazzy",
+      "DOCKER_USER": "dockeruser",
+      "DOCKER_UID": "",
+      "DOCKER_GID": "",
+      "WORKSPACE": "/docker-ros/ws",
+      "PYTHONPATH": "/opt/cyclo_manager:/usr/local/lib",
+      "CMAKE_BUILD_PARALLEL_LEVEL": "4",
+      "MAKEFLAGS": "-j4",
+      "COLCON_WS": "/root/ros2_ws"
+    }
+  }
+}

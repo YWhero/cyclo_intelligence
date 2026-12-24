@@ -1,0 +1,14 @@
+{
+  "ai_worker": {
+    "sha": "41a0b1456c51602f6b3b53a041d705df9b05264b",
+    "branch": "feature/head-led-control-status"
+  },
+  "robotis_interfaces": {
+    "sha": "96913575e695479b2c11726f60a81c7113eeec23",
+    "pr": "https://github.com/ROBOTIS-GIT/robotis_interfaces/pull/9"
+  },
+  "cyclo_control": {
+    "sha": "aae7ca85c7bac04b5b6a4811dbf70aa73d1fb370",
+    "pr": "https://github.com/ROBOTIS-GIT/cyclo_control/pull/46"
+  }
+}

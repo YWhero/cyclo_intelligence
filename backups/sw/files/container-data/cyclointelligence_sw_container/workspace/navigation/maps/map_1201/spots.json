@@ -1,0 +1,85 @@
+{
+  "map_name": "map_1201",
+  "schema_version": 1,
+  "spots": [
+    {
+      "id": "Waypoint_1_f6dbf982",
+      "label": "Waypoint 1",
+      "linked_bt_tree": "",
+      "map_name": "map_1201",
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_1/main.xml",
+        "local_bt": "locals/waypoint_1/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_1/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": 0.7922104167008952,
+        "y": -0.9154087770541767,
+        "yaw": -0.037387351577512565
+      }
+    },
+    {
+      "id": "Waypoint_2_220261a2",
+      "label": "Waypoint 2",
+      "linked_bt_tree": "",
+      "map_name": "map_1201",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": 0.06300940320010062,
+        "y": 3.0445805166430237e-05,
+        "yaw": -0.09877013199754728
+      }
+    },
+    {
+      "id": "Waypoint_3_4ccd1733",
+      "label": "Waypoint 3",
+      "linked_bt_tree": "",
+      "map_name": "map_1201",
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_3/main.xml",
+        "local_bt": "locals/waypoint_3/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_3/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": 0.06341852546287835,
+        "y": -0.18418382946673917,
+        "yaw": -0.10649068145059298
+      }
+    },
+    {
+      "id": "Waypoint_7_e7541bb0",
+      "label": "Waypoint 7",
+      "linked_bt_tree": "",
+      "map_name": "map_1201",
+      "metadata": {
+        "coordinate_space": "map",
+        "linked_bt_tree": "locals/waypoint_7/main.xml",
+        "local_bt": "locals/waypoint_7/main.xml",
+        "local_bt_files": [
+          "locals/waypoint_7/main.xml"
+        ],
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.11535289511640932,
+        "y": -1.8759143301340029,
+        "yaw": -1.670938873964968
+      }
+    }
+  ]
+}

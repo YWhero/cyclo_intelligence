@@ -1,0 +1,556 @@
+diff --git a/cyclo_brain/policy/groot/groot_engine/router.py b/cyclo_brain/policy/groot/groot_engine/router.py
+index 8e3a3e8..07b79ca 100644
+--- a/cyclo_brain/policy/groot/groot_engine/router.py
++++ b/cyclo_brain/policy/groot/groot_engine/router.py
+@@ -1,4 +1,5 @@
+ """Serialize GR00T engine requests and keep one checkpoint family resident."""
++from contextlib import ExitStack
+ from multiprocessing import get_context
+ from threading import Lock
+ import logging
+@@ -10,11 +11,24 @@ from runtime.checkpoint_runtime import checkpoint_runtime, resolve_directory, se
+ logger = logging.getLogger("groot_inference")
+ 
+ 
+-def _serve(connection, family):
+-    with connection:
+-        select_source(family)
+-        from runtime.inference_engine import GR00TInference
+-        engine = GR00TInference(standard=(family == "standard"))
++def _serve(connection, family, path):
++    with connection, ExitStack() as stack:
++        try:
++            if family == "guidedvla":
++                from runtime.guidedvla import guided_source
++                stack.enter_context(guided_source(path))
++            select_source(family)
++            from runtime.inference_engine import GR00TInference
++            engine = GR00TInference(standard=(family == "standard"), guided=(family == "guidedvla"))
++        except Exception as exc:
++            # Reply to the first LOAD with the source validation/import error.
++            logger.exception("GR00T worker initialization failed")
++            try:
++                connection.recv()
++                connection.send({"success": False, "message": str(exc)})
++            except (EOFError, OSError):
++                pass
++            return
+         try:
+             while True:
+                 try:
+@@ -59,11 +73,11 @@ class CheckpointEngine:
+             self._process.close()
+         self._connection = self._process = self._family = None
+ 
+-    def _start(self, family):
++    def _start(self, family, path):
+         ctx = get_context("spawn")
+         parent, child = ctx.Pipe()
+         try:
+-            process = ctx.Process(target=_serve, args=(child, family), name=f"groot-{family}")
++            process = ctx.Process(target=_serve, args=(child, family, path), name=f"groot-{family}")
+             process.start()
+         except BaseException:
+             parent.close()
+@@ -89,7 +103,7 @@ class CheckpointEngine:
+                 family = checkpoint_runtime(request.model_path)
+                 if self._family != family or not self._process.is_alive():
+                     self._close()
+-                    self._start(family)
++                    self._start(family, request.model_path)
+                 logger.info("Selected GR00T N1.7 %s for %s", family, request.model_path)
+                 result = self._request("load", request)
+                 self._loaded = result.get("success", False)
+diff --git a/cyclo_brain/policy/groot/runtime/checkpoint_runtime.py b/cyclo_brain/policy/groot/runtime/checkpoint_runtime.py
+index f0ad4ae..b3496a5 100644
+--- a/cyclo_brain/policy/groot/runtime/checkpoint_runtime.py
++++ b/cyclo_brain/policy/groot/runtime/checkpoint_runtime.py
+@@ -18,6 +18,9 @@ def resolve_directory(path):
+     if directory.is_absolute() or str(path).startswith(".") or len(directory.parts) != 2:
+         raise FileNotFoundError(f"GR00T checkpoint directory not found: {path}")
+     from huggingface_hub import snapshot_download
++    from runtime.guidedvla import REPOSITORY, REVISION
++    if str(path) == REPOSITORY:
++        return snapshot_download(REPOSITORY, revision=REVISION)
+     return snapshot_download(str(path), allow_patterns=[
+         "config.json", "model.safetensors*", "model-*.safetensors", "processor/*",
+         "processor_config.json", "statistics.json", "embodiment_id.json",
+@@ -27,6 +30,9 @@ def resolve_directory(path):
+ 
+ def checkpoint_runtime(path):
+     directory = Path(path)
++    if directory.name.startswith("checkpoint-") and not (directory / "config.json").is_file():
++        if (directory.parent / "guided.py").is_file():
++            directory = directory.parent
+     config = json.loads((directory / "config.json").read_text())
+     if config.get("model_type") != "Gr00tN1d7":
+         raise ValueError(f"Unsupported GR00T model_type: {config.get('model_type')!r}")
+@@ -36,6 +42,12 @@ def checkpoint_runtime(path):
+     processor = json.loads(file.read_text()).get("processor_kwargs", {})
+     if processor.get("molmo_overlay_bundle") or config.get("molmo_overlay_id"):
+         raise ValueError("This checkpoint requires a Molmo overlay runtime")
++    if (directory / "guided.py").is_file() or (directory / "da3.safetensors").is_file():
++        if not all((directory / name).is_file() for name in (
++            "guided.py", "policy.py", "retained.json", "da3.safetensors", "vlm.safetensors"
++        )):
++            raise ValueError("Incomplete GuidedVLA bundle. Download the full model repository.")
++        return "guidedvla"
+     index = directory / "model.safetensors.index.json"
+     weights = json.loads(index.read_text())["weight_map"] if index.is_file() else None
+     for key, prefix in FEATURES.items():
+diff --git a/cyclo_brain/policy/groot/runtime/guidedvla.py b/cyclo_brain/policy/groot/runtime/guidedvla.py
+new file mode 100644
+index 0000000..d09c5fb
+--- /dev/null
++++ b/cyclo_brain/policy/groot/runtime/guidedvla.py
+@@ -0,0 +1,132 @@
++"""SH5 GuidedVLA release adapter. Imports of model code are worker-local."""
++from contextlib import contextmanager
++import hashlib
++import json
++import logging
++from pathlib import Path
++import sys
++from tempfile import TemporaryDirectory
++
++REPOSITORY = "RobotisSW/GR00T-N1.7-SH5-1059-1060-ThreeCam-GuidedVLA-20261213"
++REVISION = "ab629d78baf0e6e4ea9fb66710270e3f0d362439"
++HASHES = json.loads(Path(__file__).with_name("guidedvla_sha256.json").read_text())
++
++
++def digest(path):
++    # JetPack Python 3.10 lacks hashlib.file_digest.
++    sha = hashlib.sha256()
++    with open(path, "rb") as stream:
++        for block in iter(lambda: stream.read(4 * 1024 * 1024), b""):
++            sha.update(block)
++    return sha.hexdigest()
++
++
++def _verify(root, name):
++    if digest(root / name) != HASHES[name]:
++        raise ValueError(f"GuidedVLA checksum mismatch: {name} (expected {REVISION})")
++
++
++def bundle_paths(path):
++    path = Path(path)
++    root = path.parent if path.name.startswith("checkpoint-") and not (path / "config.json").exists() else path
++    _verify(root, "retained.json")
++    retained = json.loads((root / "retained.json").read_text())
++    best = root / f"checkpoint-{retained['best']['step']}"
++    selected = best if path == root else path
++    if selected not in (best, root / f"checkpoint-{retained['latest']}"):
++        raise ValueError(f"Unknown GuidedVLA checkpoint: {selected}")
++    _verify(root, selected.name + "/sha256.json")
++    return root, selected
++
++
++@contextmanager
++def guided_source(path):
++    """Never add a writable model repository or its bytecode to sys.path."""
++    if "gr00t" in sys.modules:
++        raise RuntimeError("GuidedVLA requires an isolated GR00T worker")
++    root, _ = bundle_paths(path)
++    with TemporaryDirectory(prefix="guidedvla-") as directory:
++        for name, expected in HASHES.items():
++            if not name.endswith(".py"):
++                continue
++            source = (root / name).read_bytes()
++            if hashlib.sha256(source).hexdigest() != expected:
++                raise ValueError(f"Unrecognized GuidedVLA code: {name} (expected {REVISION})")
++            target = Path(directory) / name
++            target.parent.mkdir(parents=True, exist_ok=True)
++            target.write_bytes(source)
++        sys.path.insert(0, directory)
++        try:
++            yield
++        finally:
++            sys.path.remove(directory)
++
++
++class GuidedAdapter:
++    def __init__(self, path):
++        import gc
++        import torch
++        from accelerate import init_empty_weights
++        from runtime.cached_cosmos_processor import cached_cosmos_processor
++        from policy import (COSMOS_REV, EmbodimentTag, Gr00tN1d7, Gr00tN1d7Config,
++                            GuidedPolicy, load_vlm_overlay, processing)
++        import weights
++
++        root, selected = bundle_paths(path)
++        # Release any stale module cycles when changing steps on Jetson.
++        gc.collect()
++        torch.cuda.empty_cache()
++        logging.getLogger("groot_inference").info("Loading GuidedVLA %s", selected)
++        for name in HASHES:
++            if name.startswith("processor/") or name in ("config.json", "vlm.safetensors", "da3.safetensors"):
++                _verify(root, name)
++        kwargs = {"local_files_only": True, "revision": COSMOS_REV}
++        cfg = Gr00tN1d7Config(**json.loads((root / "config.json").read_text()))
++        with cached_cosmos_processor(full_tactile_checkpoint=True):
++            self.processor = processing.Gr00tN1d7Processor.from_pretrained(
++                root / "processor", local_files_only=True, transformers_loading_kwargs=kwargs
++            )
++            self.processor.eval()
++            # The bundle replaces every backbone and expert parameter. Allocate
++            # once on Jetson shared memory and rebuild non-persistent RoPE buffers.
++            with init_empty_weights():
++                self.model = Gr00tN1d7(cfg, transformers_loading_kwargs=kwargs)
++            # from_config inherits the Cosmos BF16 default, whereas the
++            # reference loader uses FP32 weights with BF16 autocast.
++            self.model.float().to_empty(device="cuda")
++            self.model.backbone.model.tie_weights()
++            self.model.backbone.restore_tactile_rotary_buffers()
++        load_vlm_overlay(self.model.backbone, root / "vlm.safetensors")
++        self.guided = GuidedPolicy(self.model, root / "da3.safetensors").cuda().eval()
++        weights.digest = digest
++        weights.restore(self.guided, selected)
++        self.embodiment_tag = EmbodimentTag.NEW_EMBODIMENT
++        self.modality_configs = self.processor.get_modality_configs()[self.embodiment_tag.value]
++        self.collate_fn = self.processor.collator
++
++    def get_action(self, observation):
++        """Match policy.predict, retaining TTG and the Cyclo preview hook."""
++        import numpy as np
++        import torch
++        from policy import CAMERAS, VLAStepData
++
++        states = {key: value[0] for key, value in observation["state"].items()}
++        language = self.modality_configs["language"].modality_keys[0]
++        step = VLAStepData(
++            images={key: [observation["video"][key][0, 0]] for key in CAMERAS},
++            states=states, actions={}, text=observation["language"][language][0][0],
++            embodiment=self.embodiment_tag,
++        )
++        with torch.no_grad():
++            item = self.processor([{"type": "step", "content": step}])
++            rgb = torch.from_numpy(np.stack([np.asarray(im) for im in item["vlm_content"]["images"]]))[None]
++            inputs = self.collate_fn([item])["inputs"]
++            with torch.autocast("cuda", dtype=torch.bfloat16):
++                output = self.guided(inputs, rgb, predict=True)
++            joints = self.processor.decode_action(
++                output["action_pred"][0].float().cpu().numpy(), self.embodiment_tag, state=states
++            )
++            ttg = output["ttg_pred"].float().cpu().numpy()
++        return {key: value[None] for key, value in joints.items()}, {
++            "time_to_goal": ttg, "time_to_goal_unit": "frames",
++        }
+diff --git a/cyclo_brain/policy/groot/runtime/guidedvla_sha256.json b/cyclo_brain/policy/groot/runtime/guidedvla_sha256.json
+new file mode 100644
+index 0000000..166ec3d
+--- /dev/null
++++ b/cyclo_brain/policy/groot/runtime/guidedvla_sha256.json
+@@ -0,0 +1,55 @@
++{
++  "checkpoint-10000/sha256.json": "e28086f0638dc56874147c5ea962779680b0a21a2ba5e2d305937d8e9bf03dca",
++  "checkpoint-7000/sha256.json": "73ad9893dccefe1b9c70d6dffbad32be4023f13d1ac3ad316aeb74030a4612a6",
++  "config.json": "4da36b99918692dea6ea7174e0fb64bec77dfc40150b668d17ced54f5d1c3a5b",
++  "da3.safetensors": "364492e38a3a06d221ac75da7f6621ada3f2361cd24fde11ba79091e9f40efcf",
++  "depth_anything_3/model/dinov2/dinov2.py": "5d8e603113731365b3f46a3df4d159ad58f8723ec011440bf1961a4cbe101ca2",
++  "depth_anything_3/model/dinov2/layers/__init__.py": "321a97ffc00375d6d48569cbc851a38e7d2dc8bbdbfcffbee722c6c27783acda",
++  "depth_anything_3/model/dinov2/layers/attention.py": "d9db2bd66c612df689ec19aa2b60138c4185e38c8cfaaef48fc17f39a5b17c81",
++  "depth_anything_3/model/dinov2/layers/block.py": "88924cf5cd9fb18b17a8329e4c9910528205c302d8be40be29ad74e97ae7a3b8",
++  "depth_anything_3/model/dinov2/layers/drop_path.py": "80b5cc50297f3049d313c5659c1244901407bdac80cf424c5d7ed64ae79cd141",
++  "depth_anything_3/model/dinov2/layers/layer_scale.py": "23aba2710d7d425b5abd50c006edef9c9224360d6499171b6c1ec18ef73c0b00",
++  "depth_anything_3/model/dinov2/layers/mlp.py": "4f17c26120d04e4e4368b07a2396a977044b00d1dcbf1bbd1a9d3447be1aa6cf",
++  "depth_anything_3/model/dinov2/layers/patch_embed.py": "72f14d7b3daf3f545ba93c085b0a90f3b63efcf1a14f8d694dc77763c0607528",
++  "depth_anything_3/model/dinov2/layers/rope.py": "dcd09808cf03ceae7abfdcbe6805ee36990412b5308b09a86c4b51a040cff38b",
++  "depth_anything_3/model/dinov2/layers/swiglu_ffn.py": "f0e0bab6e9e835b81c53bd69616af43d254a91af4b119923160b7df1602b1562",
++  "depth_anything_3/model/dinov2/vision_transformer.py": "c28650e5db0b578745f5a41336709d54d08f952bc08cf1bd2009e2b765111221",
++  "depth_anything_3/model/reference_view_selector.py": "5e1238298a0053e76eab1f2cfd207ae8b0f30fb441c24c915320efed349301e3",
++  "depth_anything_3/utils/constants.py": "631d18da0159ef6f4a30be446b733b60cbc10f7b867ef61fabeddf89ab380612",
++  "depth_anything_3/utils/logger.py": "03ea0032564443ae6df63aa88ab9e4e63b5933ed10463acee607d0bea5836910",
++  "gr00t/__init__.py": "1b1bc0caee7d413e0618e6dd33614e89e6cd219c5a195ab1691cbb0332093714",
++  "gr00t/configs/__init__.py": "c4dc0cf54a15db963e684ed996a7ceb38a3737390327929f05930ac903f33514",
++  "gr00t/configs/data/__init__.py": "c4dc0cf54a15db963e684ed996a7ceb38a3737390327929f05930ac903f33514",
++  "gr00t/configs/data/embodiment_configs.py": "4c7626426cfd184034df772bca9f1ab5c2014c139c388f833012ca98ac6f948a",
++  "gr00t/configs/model/__init__.py": "64fce2a393b80abb30f5a3ee3e529489233997487c52a6fbf203fd74e97d0e66",
++  "gr00t/configs/model/gr00t_n1d7.py": "f0daa7ec16ca655ef14daa740e3ba13738acdc8063126f5913e4953e5a42b4ae",
++  "gr00t/data/__init__.py": "c4dc0cf54a15db963e684ed996a7ceb38a3737390327929f05930ac903f33514",
++  "gr00t/data/embodiment_tags.py": "eadc1a395175209cc0d57afa21541cc64be7d848300602209de81fe42713ca47",
++  "gr00t/data/interfaces.py": "daa4c6c41e785abc549181153d870fd8d6cca70e3a5ebc43e51bc6b492fad864",
++  "gr00t/data/state_action/action_chunking.py": "0b8379b903a87ec35e1671afa15f8bb4af8d948ee239b5e0eb1c90c8b4dd6b78",
++  "gr00t/data/state_action/pose.py": "4a09d0f1da9fe80bd8c3b0788e04c06979666f5dd636a91799a21e7d92c5f808",
++  "gr00t/data/state_action/state_action_processor.py": "0151dd0bb6cb727fd401bf78121efc532e7184f2575e6ef25294085f629ac145",
++  "gr00t/data/types.py": "329acd11ca7a92c3894bbe44fe3fed2677b9c9f83bee6adcb4aeab8b1e846a1a",
++  "gr00t/data/utils.py": "3cd7789dabdfaca5826ec3357d4c46697486d7f01c20ce03d7df6d4931a05123",
++  "gr00t/model/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
++  "gr00t/model/gr00t_n1d7/__init__.py": "c4dc0cf54a15db963e684ed996a7ceb38a3737390327929f05930ac903f33514",
++  "gr00t/model/gr00t_n1d7/gr00t_n1d7.py": "11f0a828c25c9c1638b985b680fa097a7800d030f5f5e9092b10bff0c4f3fcb2",
++  "gr00t/model/gr00t_n1d7/image_augmentations.py": "c962788b71794756d43d54b6413ef9e430da25995219fa8bad9e3341b7cfb0a3",
++  "gr00t/model/gr00t_n1d7/processing_gr00t_n1d7.py": "720a4e100a295108f6e9723543674ef74f4748dd6adf8a77754985fc81f7f06f",
++  "gr00t/model/modules/__init__.py": "8d39b2b127a2f9b08581fb05a0f3099e1490d3cb83a25e7140a768d416e7aaf7",
++  "gr00t/model/modules/attention_grounding.py": "a51f403e987ff97fd86876da5ca91d1d142d5c34d9e73d9772849b9859a9b156",
++  "gr00t/model/modules/dit.py": "a5f20ce97deb5fcfe29206b7b3d90cd33731dffb555bb12851485948e993e907",
++  "gr00t/model/modules/embodiment_conditioned_mlp.py": "d8c60775642016262e3df742e7ed10da38007d7a6bc6aa94fcb427f2ff9e1752",
++  "gr00t/model/modules/flowmatching_modules.py": "3a458cf5de3a44043495da411c952318b764bda3332bb8941c670c0ebcbe1e0d",
++  "gr00t/model/modules/qwen3_backbone.py": "8baf6378cfcc17aa49d4aff437381138e6a81f964431dbb16e6647e8fa390a48",
++  "gr00t/model/modules/tactile_encoders.py": "da1c27f1c7abaad1ae05d8498d794de33156283a33cc53ad66eb4a28e3ae8de6",
++  "guided.py": "91c4ad24fdcd418a3c4dd7fab64eaca176ea020dc292a1e0afdae54dcbda88df",
++  "policy.py": "218897557c773bbd212ab7e6a3a9ff803bfd5435287d5a8cdcb9904e0eeb474a",
++  "processor/embodiment_id.json": "e0ee9ef7abc2c324318363d2d809631df5524245698021a6477e48f0b2e52f7f",
++  "processor/processor_config.json": "19b034b3e7a6ac2f8ffb5f813f2901a18352f74d18f53ed766eb4e6ec95d4f20",
++  "processor/statistics.json": "9c647ee8e83f515b4efaab9d6a70a530f8e0b54d5e32ca0f8fd26d4db581265a",
++  "retained.json": "b3c734f00f8bd137a2a7e17d28078d192ec3307500283492c8e1a0a2dd757097",
++  "vision_overlay.py": "f5c0f80719098044cf6c73d36452467bd77aef84b1d4a29fca4cbb741c5b4ca3",
++  "vlm.safetensors": "3326d8c9294da33dd731f9414b0984bdcdb5bd8755c5253dfc40d7103445cb74",
++  "weights.py": "93ebd9fc948e20be156b13bd1bd4974cfe932bcef25d87fd69453d22ee833337"
++}
+diff --git a/cyclo_brain/policy/groot/runtime/inference_engine.py b/cyclo_brain/policy/groot/runtime/inference_engine.py
+index a6c80b3..83d5e93 100644
+--- a/cyclo_brain/policy/groot/runtime/inference_engine.py
++++ b/cyclo_brain/policy/groot/runtime/inference_engine.py
+@@ -53,7 +53,6 @@ if os.path.exists(_ROBOT_CLIENT_PATH) and _ROBOT_CLIENT_PATH not in sys.path:
+ 
+ import gr00t.model  # noqa: F401 - register custom models
+ from gr00t.data.embodiment_tags import EmbodimentTag  # noqa: E402
+-from gr00t.policy.gr00t_policy import Gr00tPolicy  # noqa: E402
+ from robot_client import RobotClient  # noqa: E402
+ from robot_client.camera_mapping import resolve_camera_feature_sources  # noqa: E402
+ 
+@@ -128,23 +127,6 @@ else:
+ if _groot_path and _groot_path not in sys.path:
+     sys.path.insert(0, _groot_path)
+ 
+-# TensorRT DiT acceleration - reuse existing GR00T deployment code
+-from scripts.deployment.standalone_inference_script import (  # noqa: E402
+-    TensorRTDiTWrapper,
+-    replace_dit_with_tensorrt,
+-)
+-try:  # GR00T N1.7
+-    from scripts.deployment.export_onnx_n1d7 import (  # noqa: E402
+-        DiTInputCapture,
+-        export_dit_to_onnx,
+-    )
+-except ImportError:  # GR00T N1.6 / N1.6.1
+-    from scripts.deployment.export_onnx_n1d6 import (  # noqa: E402
+-        DiTInputCapture,
+-        export_dit_to_onnx,
+-    )
+-
+-
+ def validate_dit_outputs(reference: np.ndarray, accelerated: np.ndarray) -> dict:
+     """Check a captured DiT forward pass before publishing a built engine."""
+     if reference.shape != accelerated.shape:
+@@ -170,7 +152,7 @@ def validate_dit_outputs(reference: np.ndarray, accelerated: np.ndarray) -> dict
+ 
+ 
+ def build_trt_engine(
+-    policy: Gr00tPolicy,
++    policy,
+     observation: dict,
+     engine_path: str,
+     workspace_mb: Optional[int] = None,
+@@ -181,6 +163,17 @@ def build_trt_engine(
+     then builds the TRT engine via build_tensorrt_engine.build_engine().
+     Verifies a captured forward pass and atomically installs the engine.
+     """
++    from scripts.deployment.standalone_inference_script import TensorRTDiTWrapper
++    try:  # GR00T N1.7
++        from scripts.deployment.export_onnx_n1d7 import (  # noqa: E402
++            DiTInputCapture,
++            export_dit_to_onnx,
++        )
++    except ImportError:  # GR00T N1.6 / N1.6.1
++        from scripts.deployment.export_onnx_n1d6 import (  # noqa: E402
++            DiTInputCapture,
++            export_dit_to_onnx,
++        )
+     from scripts.deployment.build_tensorrt_engine import (
+         build_engine,
+         derive_shapes_with_hint,
+@@ -308,9 +301,10 @@ class GR00TInference:
+         270: cv2.ROTATE_90_COUNTERCLOCKWISE,
+     }
+ 
+-    def __init__(self, standard=False):
++    def __init__(self, standard=False, guided=False):
++        self.guided = guided
+         self.standard = standard
+-        self.policy: Optional[Gr00tPolicy] = None
++        self.policy = None
+         self.robot: Optional[RobotClient] = None
+         self._loaded_model_path: Optional[str] = None  # track cached policy path
+         self._subtask_choices = []
+@@ -341,6 +335,11 @@ class GR00TInference:
+         return self.policy is not None and self.robot is not None
+ 
+     def load_checkpoint(self, model_path):
++        if self.guided:
++            from runtime.guidedvla import GuidedAdapter
++            return GuidedAdapter(model_path)
++
++        from gr00t.policy.gr00t_policy import Gr00tPolicy
+         from runtime.cached_cosmos_processor import cached_cosmos_processor
+ 
+         # The UI needs no tactile toggle: honor the checkpoint contract.
+@@ -377,6 +376,8 @@ class GR00TInference:
+             acceleration_mode, acceleration_engine_path, strict_acceleration = (
+                 self._resolve_acceleration_request(request, model_path)
+             )
++            if self.guided and acceleration_mode != ACCELERATION_PYTORCH:
++                raise ValueError("GuidedVLA requires PyTorch. Standard TensorRT engines omit depth guidance.")
+             if acceleration_mode == ACCELERATION_TENSORRT_FULL_PIPELINE:
+                 raise RuntimeError(
+                     "acceleration_mode=tensorrt_full_pipeline is not wired into "
+@@ -434,6 +435,13 @@ class GR00TInference:
+             self.policy = self.load_checkpoint(model_path)
+ 
+             self.init_policy_info(model_path)
++            if self.guided:
++                # Initialize CUDA kernels outside the live GET_ACTION timeout.
++                sample = self.build_synthetic_observation("right first tape")
++                action, _ = self.policy.get_action(sample)
++                checked = self.postprocess_action(action)
++                if not checked["success"]:
++                    raise RuntimeError(checked["message"])
+             self.init_robot_info(robot_type)
+             self._validate_robot_contract()
+             self._wait_for_model_observation(timeout=10.0)
+@@ -546,6 +554,7 @@ class GR00TInference:
+             from tensorrt_assets import validate_manifest
+             validate_manifest(request.model_path, engine_path, "groot_dit")
+ 
++            from scripts.deployment.standalone_inference_script import replace_dit_with_tensorrt
+             replace_dit_with_tensorrt(self.policy, engine_path)
+             self.logger.info("DiT accelerated with TensorRT: %s", engine_path)
+             return True
+diff --git a/cyclo_brain/policy/groot/runtime/prepare_trt_engine.py b/cyclo_brain/policy/groot/runtime/prepare_trt_engine.py
+index f1e7e07..70c53a5 100644
+--- a/cyclo_brain/policy/groot/runtime/prepare_trt_engine.py
++++ b/cyclo_brain/policy/groot/runtime/prepare_trt_engine.py
+@@ -97,6 +97,9 @@ def main() -> int:
+     if args.workspace_mb <= 0:
+         raise ValueError("workspace_mb must be positive")
+ 
++    family = checkpoint_runtime(args.model_path)
++    if family == "guidedvla":
++        raise ValueError("GuidedVLA requires PyTorch. Standard TensorRT engines omit depth guidance.")
+     reuse_existing = os.path.exists(engine_path) and os.path.getsize(engine_path) > 0 and not args.force
+     if reuse_existing and os.path.isfile(_manifest_path(engine_path)):
+         with open(_manifest_path(engine_path)) as stream:
+@@ -111,7 +114,6 @@ def main() -> int:
+ 
+     inference = None
+     try:
+-        family = checkpoint_runtime(args.model_path)
+         select_source(family)
+         from runtime.inference_engine import GR00TInference, build_trt_engine
+         inference = GR00TInference(standard=(family == "standard"))
+diff --git a/cyclo_brain/policy/groot/tests/test_engine_factory.py b/cyclo_brain/policy/groot/tests/test_engine_factory.py
+index 16daaf0..56467eb 100644
+--- a/cyclo_brain/policy/groot/tests/test_engine_factory.py
++++ b/cyclo_brain/policy/groot/tests/test_engine_factory.py
+@@ -86,6 +86,17 @@ class GR00TEngineFactoryTests(unittest.TestCase):
+             with self.assertRaisesRegex(RuntimeError, 'ordered left/right'):
+                 engine.init_robot_info('ffw_sh5_rev1')
+ 
++    def test_guided_rejects_standard_trt_before_loading(self):
++        module, _, _, _ = self._right_arm_engine()
++        engine = module.GR00TInference(guided=True)
++        request = types.SimpleNamespace(model_path="/unused", robot_type="ffw_sh5_rev1",
++                                        acceleration_mode="tensorrt_dit")
++        with mock.patch.object(engine, "load_checkpoint") as load:
++            result = engine.load_policy(request)
++        self.assertFalse(result["success"])
++        self.assertIn("GuidedVLA requires PyTorch", result["message"])
++        load.assert_not_called()
++
+     def test_load_automatically_selects_tactile_from_checkpoint_config(self):
+         module, _engine, _images, _joints = self._right_arm_engine()
+         _install_stub('runtime.cached_cosmos_processor', cached_cosmos_processor=nullcontext)
+@@ -93,7 +104,7 @@ class GR00TEngineFactoryTests(unittest.TestCase):
+             with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as root:
+                 Path(root, 'config.json').write_text(json.dumps({'use_tactile': enabled}))
+                 engine = module.create_engine()
+-                with mock.patch.object(module, 'Gr00tPolicy', return_value=object()) as loader, \
++                with mock.patch.object(sys.modules['gr00t.policy.gr00t_policy'], 'Gr00tPolicy', return_value=object()) as loader, \
+                      mock.patch.object(engine, '_sync_hf_token_for_gated_backbones'), \
+                      mock.patch.object(engine, 'init_policy_info'), \
+                      mock.patch.object(engine, 'init_robot_info'), \
+@@ -373,13 +384,13 @@ class GR00TEngineFactoryTests(unittest.TestCase):
+             build_engine=lambda **kwargs: Path(kwargs['engine_path']).write_bytes(b'new'),
+             derive_shapes_with_hint=lambda *_args, **_kwargs: ({}, {}, {}),
+         )
+-        module.TensorRTDiTWrapper = (
++        sys.modules['scripts.deployment.standalone_inference_script'].TensorRTDiTWrapper = (
+             lambda _path: lambda **_kwargs: Tensor([[-1., -2.]])
+         )
+         with tempfile.TemporaryDirectory() as tempdir:
+             engine_path = Path(tempdir) / 'existing.trt'
+             engine_path.write_bytes(b'previous verified engine')
+-            with mock.patch.object(module, 'DiTInputCapture', return_value=capture):
++            with mock.patch.object(sys.modules['scripts.deployment.export_onnx_n1d7'], 'DiTInputCapture', return_value=capture):
+                 with self.assertRaisesRegex(RuntimeError, 'verification failed'):
+                     module.build_trt_engine(policy, {}, str(engine_path))
+             self.assertEqual(engine_path.read_bytes(), b'previous verified engine')
+diff --git a/cyclo_brain/policy/groot/tests/test_guidedvla.py b/cyclo_brain/policy/groot/tests/test_guidedvla.py
+new file mode 100644
+index 0000000..c112bd2
+--- /dev/null
++++ b/cyclo_brain/policy/groot/tests/test_guidedvla.py
+@@ -0,0 +1,63 @@
++"""Exercise routing and the code boundary without PyTorch or a real robot."""
++from pathlib import Path
++import json
++import sys
++import tempfile
++import unittest
++from unittest.mock import patch
++
++from runtime import guidedvla
++from runtime.checkpoint_runtime import checkpoint_runtime
++
++
++class GuidedBundleTests(unittest.TestCase):
++    def setUp(self):
++        folder = tempfile.TemporaryDirectory()
++        self.addCleanup(folder.cleanup)
++        self.root = root = Path(folder.name)
++        (root / "config.json").write_text(json.dumps({"model_type": "Gr00tN1d7", "use_ttg": True}))
++        (root / "processor").mkdir()
++        (root / "processor/processor_config.json").write_text("{}")
++        (root / "retained.json").write_text('{"best":{"step":7000},"latest":10000}')
++        for step in (7000, 10000):
++            directory = root / f"checkpoint-{step}"
++            directory.mkdir()
++            (directory / "sha256.json").write_text("{}")
++        for name in ("guided.py", "policy.py", "da3.safetensors", "vlm.safetensors"):
++            (root / name).touch()
++        hashes = {str(f.relative_to(root)): guidedvla.digest(f) for f in root.rglob("*") if f.is_file()}
++        check = patch.object(guidedvla, "HASHES", hashes)
++        check.start()
++        self.addCleanup(check.stop)
++
++    def test_routing_uses_best_by_default_and_honors_explicit_selection(self):
++        for name, step in (("", 7000), ("checkpoint-7000", 7000), ("checkpoint-10000", 10000)):
++            with self.subTest(name=name):
++                path = self.root / name
++                self.assertEqual(checkpoint_runtime(path), "guidedvla")
++                self.assertEqual(guidedvla.bundle_paths(path), (self.root, self.root / f"checkpoint-{step}"))
++
++    def test_missing_depth_does_not_fall_back_to_extended(self):
++        (self.root / "da3.safetensors").unlink()
++        with self.assertRaisesRegex(ValueError, "Incomplete GuidedVLA"):
++            checkpoint_runtime(self.root)
++
++    def test_unknown_step_and_modified_checksum_list_rejected(self):
++        with self.assertRaisesRegex(ValueError, "Unknown GuidedVLA"):
++            guidedvla.bundle_paths(self.root / "checkpoint-1234")
++        (self.root / "checkpoint-7000/sha256.json").write_text('{"new":"invalid"}')
++        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
++            guidedvla.bundle_paths(self.root)
++
++    def test_writable_source_never_on_path(self):
++        (self.root / "rogue.py").touch()
++        with guidedvla.guided_source(self.root):
++            stage = Path(sys.path[0])
++            self.assertNotEqual(stage, self.root)
++            self.assertTrue((stage / "guided.py").exists())
++            self.assertFalse((stage / "rogue.py").exists())
++        self.assertFalse(stage.exists())
++        (self.root / "guided.py").write_text("raise Exception")
++        with self.assertRaisesRegex(ValueError, "Unrecognized GuidedVLA code"):
++            with guidedvla.guided_source(self.root):
++                self.fail("Modified source accepted")

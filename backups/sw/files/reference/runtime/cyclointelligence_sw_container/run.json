@@ -1,0 +1,220 @@
+{
+  "name": "cyclointelligence_sw_container",
+  "image": "sha256:382d9760d8a4624230f73a18b6d283e665ab703d6a10061a783ed3a2b6fc6527",
+  "config": {
+    "Entrypoint": [
+      "/init"
+    ],
+    "Cmd": null,
+    "WorkingDir": "/root/ros2_ws",
+    "User": "root",
+    "Image": "sw:cyclo-intelligence-permanent-20261202",
+    "ExposedPorts": null,
+    "env": {
+      "CUDA_ARCHITECTURES": "87",
+      "CYCLO_BT_EXAMPLE_TREES_DIR": "/root/ros2_ws/install/orchestrator/share/orchestrator/bt/trees",
+      "QT_X11_NO_MITSHM": "1",
+      "CYCLO_UI_PORT": "7080",
+      "CYCLO_VIDEO_SERVER_PORT": "7082",
+      "CUDA_HOME": "/usr/local/cuda",
+      "PYTHONPATH": "/opt/cyclo_manager:",
+      "DISPLAY": "localhost:10.0",
+      "NVIDIA_VISIBLE_DEVICES": "all",
+      "CYCLO_NAVIGATION_DATA_DIR": "/workspace/navigation",
+      "ROS_DISTRO": "jazzy",
+      "DOCKER_GID": "",
+      "WORKSPACE": "/docker-ros/ws",
+      "NVIDIA_DRIVER_CAPABILITIES": "all",
+      "DOCKER_UID": "",
+      "CYCLO_SUPERVISOR_API_PORT": "7100",
+      "TORCH_CUDA_ARCH_LIST": "8.7",
+      "CMAKE_BUILD_PARALLEL_LEVEL": "4",
+      "INFERENCE_LOAD_TIMEOUT_SEC": "7200",
+      "DOCKER_USER": "dockeruser",
+      "COLCON_WS": "/root/ros2_ws",
+      "LD_LIBRARY_PATH": "/usr/local/cuda/compat:/usr/local/cuda/lib64:",
+      "CYCLO_BT_TREES_DIR": "/workspace/bt/trees",
+      "MAKEFLAGS": "-j4",
+      "CYCLO_ROSBRIDGE_PORT": "7090",
+      "CYCLO_WEB_VIDEO_SERVER_PORT": "7085"
+    }
+  },
+  "host": {
+    "NetworkMode": "host",
+    "IpcMode": "host",
+    "PidMode": "",
+    "Runtime": "nvidia",
+    "Privileged": true,
+    "ShmSize": 67108864,
+    "RestartPolicy": {
+      "Name": "unless-stopped",
+      "MaximumRetryCount": 0
+    },
+    "Devices": [],
+    "DeviceRequests": null,
+    "PortBindings": {},
+    "CapAdd": [
+      "CAP_SYS_NICE"
+    ],
+    "SecurityOpt": [
+      "label=disable"
+    ],
+    "GroupAdd": null,
+    "Ulimits": [
+      {
+        "Name": "memlock",
+        "Hard": 8428281856,
+        "Soft": 8428281856
+      },
+      {
+        "Name": "rtprio",
+        "Hard": 99,
+        "Soft": 99
+      },
+      {
+        "Name": "rttime",
+        "Hard": -1,
+        "Soft": -1
+      }
+    ],
+    "ExtraHosts": null,
+    "Memory": 0,
+    "CpusetCpus": "",
+    "NanoCpus": 0
+  },
+  "mounts": [
+    {
+      "Type": "bind",
+      "Source": "/dev/shm",
+      "Destination": "/dev/shm",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/models",
+      "Destination": "/mnt/ssd/models",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/dev",
+      "Destination": "/dev",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/etc/localtime",
+      "Destination": "/etc/localtime",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/huggingface",
+      "Destination": "/root/.cache/huggingface",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/ui",
+      "Destination": "/usr/share/nginx/html",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/cyclo_intelligence/shared/shared/robot_configs/ffw_description",
+      "Destination": "/usr/share/nginx/html/urdf/ffw_description",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/var/run/docker.sock",
+      "Destination": "/var/run/docker.sock",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/etc/timezone",
+      "Destination": "/etc/timezone",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/cyclo_intelligence/docker/supervisor_api",
+      "Destination": "/opt/supervisor_api",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/cyclo_intelligence/shared/shared/robot_configs",
+      "Destination": "/orchestrator_config",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/cyclo_intelligence",
+      "Destination": "/root/ros2_ws/src/cyclo_intelligence",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/cyclo_intelligence/shared/shared/robot_configs/open_manipulator_description",
+      "Destination": "/usr/share/nginx/html/urdf/open_manipulator_description",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/agent",
+      "Destination": "/var/run/agent",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/tmp/.X11-unix",
+      "Destination": "/tmp/.X11-unix",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/tmp/.docker.xauth",
+      "Destination": "/tmp/.docker.xauth",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/cyclo_intelligence/docker/s6-services/common/ros2_service_run.sh",
+      "Destination": "/usr/local/lib/s6-services/ros2_service_run.sh",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/cyclo_intelligence/shared/shared/robot_configs/urdf",
+      "Destination": "/usr/share/nginx/html/urdf/urdf",
+      "RW": false,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/workspace",
+      "Destination": "/workspace",
+      "RW": true,
+      "Propagation": "rprivate"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "map_name": "BGF_MAP_1016",
+  "schema_version": 1,
+  "spots": [
+    {
+      "id": "Waypoint_1_887c6102",
+      "label": "Waypoint 1",
+      "linked_bt_tree": "",
+      "map_name": "BGF_MAP_1016",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.037075251634394166,
+        "y": 0.07412414788024964,
+        "yaw": -0.031943136224721606
+      }
+    },
+    {
+      "id": "Waypoint_2_d1d9a37b",
+      "label": "\ud558\uc740\ub2d8 \uc5bc\uad74 \ud3ec\uc778\ud2b8",
+      "linked_bt_tree": "",
+      "map_name": "BGF_MAP_1016",
+      "metadata": {
+        "coordinate_space": "map",
+        "source": "mission_canvas"
+      },
+      "pose": {
+        "frame_id": "map",
+        "x": -0.759301661585238,
+        "y": -2.300106411038107,
+        "yaw": -1.7197928284172703
+      }
+    }
+  ]
+}

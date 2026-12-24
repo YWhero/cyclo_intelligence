@@ -1,0 +1,124 @@
+diff --git a/ffw_bringup/config/ffw_sh5_rev1_follower/ffw_sh5_follower_initial_positions.yaml b/ffw_bringup/config/ffw_sh5_rev1_follower/ffw_sh5_follower_initial_positions.yaml
+index 2885927..85b6d8b 100644
+--- a/ffw_bringup/config/ffw_sh5_rev1_follower/ffw_sh5_follower_initial_positions.yaml
++++ b/ffw_bringup/config/ffw_sh5_rev1_follower/ffw_sh5_follower_initial_positions.yaml
+@@ -97,7 +97,8 @@
+             0.0, 0.0, 0.0, 0.0,
+             0.0, 0.0, 0.0, 0.0]
+       duration: 5.0
+-      epsilon: 0.2
++      position_tolerance: 0.2
++      velocity_tolerance: 0.05
+       action_topic: '/hand_r_controller/follow_joint_trajectory'
+       joint_states_topic: '/joint_states'
+ 
+@@ -132,7 +133,8 @@
+           0.0, 0.0, 0.0, 0.0,
+           0.0, 0.0, 0.0, 0.0]
+       duration: 5.0
+-      epsilon: 0.2
++      position_tolerance: 0.2
++      velocity_tolerance: 0.05
+       action_topic: '/hand_l_controller/follow_joint_trajectory'
+       joint_states_topic: '/joint_states'
+ 
+diff --git a/ffw_robot_manager/include/ffw_robot_manager/ffw_robot_manager.hpp b/ffw_robot_manager/include/ffw_robot_manager/ffw_robot_manager.hpp
+index 2464851..d352ee9 100644
+--- a/ffw_robot_manager/include/ffw_robot_manager/ffw_robot_manager.hpp
++++ b/ffw_robot_manager/include/ffw_robot_manager/ffw_robot_manager.hpp
+@@ -19,6 +19,7 @@
+ 
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <string>
+ #include <vector>
+ #include <unordered_map>
+@@ -140,8 +141,8 @@ protected:
+   // Track if torque has been disabled due to errors
+   bool torque_disabled_ = false;
+ 
+-  // Track if LED has been set to error state
+-  bool led_error_set_ = false;
++  // Hardware error latched by the control loop and read by LED callbacks.
++  std::atomic<bool> led_error_set_{false};
+ 
+   // Parameter listener and parameters
+   std::shared_ptr<ParamListener> param_listener_;
+@@ -162,7 +163,7 @@ protected:
+   // Disable torque for all Dynamixels
+   void disable_all_torque();
+ 
+-  // Set LED to error state (red color)
++  // Latch a hardware error for the LED timer without blocking the control loop.
+   void set_led_error_state();
+ 
+   // Reset LED to normal state
+diff --git a/ffw_robot_manager/src/ffw_robot_manager.cpp b/ffw_robot_manager/src/ffw_robot_manager.cpp
+index 317e2f1..2e80979 100644
+--- a/ffw_robot_manager/src/ffw_robot_manager.cpp
++++ b/ffw_robot_manager/src/ffw_robot_manager.cpp
+@@ -65,7 +65,7 @@ controller_interface::CallbackReturn FfwRobotManager::on_configure(
+   gpio_names_.clear();
+   gpio_interface_indices_.clear();
+   torque_disabled_ = false;
+-  led_error_set_ = false;
++  led_error_set_.store(false, std::memory_order_relaxed);
+ 
+   // Create service client for Dynamixel torque control
+   torque_client_ =
+@@ -216,7 +216,7 @@ controller_interface::return_type FfwRobotManager::update(
+         disable_all_torque();
+       }
+ 
+-      // Set LED to error state if not already set and parameter is enabled
++      // Latch hardware errors for LED callbacks when enabled.
+       if (params_.set_led_error_on_error) {
+         set_led_error_state();
+       }
+@@ -248,16 +248,8 @@ void FfwRobotManager::disable_all_torque()
+ 
+ void FfwRobotManager::set_led_error_state()
+ {
+-  const std::lock_guard<std::mutex> lock(led_mutex_);
+-  if (led_error_set_) {return;}
+-  RCLCPP_WARN_STREAM(get_node()->get_logger(), "Setting LED to error state (red color).");
+-
+-  // Latch hardware errors even if the LED service is not ready; the timer retries.
+-  led_error_set_ = true;
+-  last_mode_led_.clear();
+-  if (led_client_->service_is_ready()) {
+-    set_led_color(255, 0, 0, LedMode::RGB_BLINK);
+-  }
++  // Only the flag is shared; LED callbacks own the output and its cached state.
++  led_error_set_.store(true, std::memory_order_relaxed);
+ }
+ 
+ void FfwRobotManager::reset_led_state()
+@@ -273,7 +265,8 @@ void FfwRobotManager::update_mode_led()
+ {
+   const std::lock_guard<std::mutex> lock(led_mutex_);
+   using Status = robotis_interfaces::msg::ControlModeStatus;
+-  const bool error = led_error_set_ || control_state_ == Status::STATE_ERROR ||
++  const bool error = led_error_set_.load(std::memory_order_relaxed) ||
++    control_state_ == Status::STATE_ERROR ||
+     (dxl_state_watchdog_ && dxl_state_watchdog_->is_timed_out());
+   const bool teleop = control_source_ == Status::CONTROL_SOURCE_TELEOP;
+   const std::string mode = error ? "error" : control_source_;
+@@ -339,8 +332,14 @@ bool FfwRobotManager::set_led_values(const std::vector<uint32_t> & values)
+     request->item_name = led_items[i];
+     request->item_data = values[i];
+ 
+-    // Send request asynchronously - don't wait for response
+-    led_client_->async_send_request(request);
++    // Keep the response callback independent of the controller's lifetime.
++    led_client_->async_send_request(request,
++      [logger = get_node()->get_logger(), item_name = request->item_name](
++        rclcpp::Client<dynamixel_interfaces::srv::SetDataToDxl>::SharedFuture future) {
++        if (!future.get()->result) {
++          RCLCPP_WARN(logger, "LED write rejected for item '%s' (result=false)", item_name.c_str());
++        }
++      });
+   }
+ 
+   return true;

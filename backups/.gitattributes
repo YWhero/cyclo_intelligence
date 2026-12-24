@@ -1,0 +1,6 @@
+# Preserve exact bytes and whitespace from the robot.
+*/files/** -text -whitespace
+assets/** binary
+# The original license and reStructuredText headings use seven equals signs.
+**/ATTRIBUTIONS.md conflict-marker-size=96
+**/zenoh-c/docs/*.rst conflict-marker-size=96

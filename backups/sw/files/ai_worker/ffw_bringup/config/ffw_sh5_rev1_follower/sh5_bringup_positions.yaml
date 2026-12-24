@@ -1,0 +1,200 @@
+# SH5 bringup uses the Task_000905 arm/lift pose with head_joint1 at 0.68 rad after the standard approach steps.
+# Both hands use the Inference/Cycle Home Open Hand preset captured on 2026-12-09.
+/**:
+  arm_l_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+        - arm_l_joint1
+        - arm_l_joint2
+        - arm_l_joint3
+        - arm_l_joint4
+        - arm_l_joint5
+        - arm_l_joint6
+        - arm_l_joint7
+      step_names: [step0, step1]
+      step0: [1.57, 0.0, 0.0, -2.8, 0.0, 0.0, 0.0]
+      step1:
+        - 0.1731840767691365
+        - 0.5112229033281745
+        - 0.17022385559172007
+        - -2.136392045676881
+        - 0.13808199865849932
+        - 0.06745898538311164
+        - -0.05138202585658705
+      duration: 5.0
+      position_tolerance: 0.1
+      velocity_tolerance: 0.01
+      action_topic: '/arm_l_controller/follow_joint_trajectory'
+      joint_states_topic: '/joint_states'
+
+/**:
+  arm_r_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+        - arm_r_joint1
+        - arm_r_joint2
+        - arm_r_joint3
+        - arm_r_joint4
+        - arm_r_joint5
+        - arm_r_joint6
+        - arm_r_joint7
+      step_names: [step0, step1]
+      step0: [1.57, 0.0, 0.0, -2.8, 0.0, 0.0, 0.0]
+      step1:
+        - 0.09199108317122394
+        - -0.5096768953786224
+        - -0.1442298580472742
+        - -2.0783640423728453
+        - -0.1891469965098237
+        - 0.0979349893697626
+        - -0.14058798417146912
+      duration: 5.0
+      position_tolerance: 0.1
+      velocity_tolerance: 0.01
+      action_topic: '/arm_r_controller/follow_joint_trajectory'
+      joint_states_topic: '/joint_states'
+
+/**:
+  head_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+        - head_joint1
+        - head_joint2
+      step_names: [step1]
+      step1: [0.68, 0.0]
+      duration: 5.0
+      position_tolerance: 0.02
+      velocity_tolerance: 0.01
+      action_topic: '/head_controller/follow_joint_trajectory'
+      joint_states_topic: '/joint_states'
+
+/**:
+  lift_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+        - lift_joint
+      step_names: [step1, step2]
+      step1: [-0.01]
+      step2: [0.001424609375]
+      duration: 10.0
+      position_tolerance: 0.01
+      velocity_tolerance: 0.01
+      action_topic: '/lift_controller/follow_joint_trajectory'
+      joint_states_topic: '/joint_states'
+
+/**:
+  hand_r_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+        - finger_r_joint1
+        - finger_r_joint2
+        - finger_r_joint3
+        - finger_r_joint4
+        - finger_r_joint5
+        - finger_r_joint6
+        - finger_r_joint7
+        - finger_r_joint8
+        - finger_r_joint9
+        - finger_r_joint10
+        - finger_r_joint11
+        - finger_r_joint12
+        - finger_r_joint13
+        - finger_r_joint14
+        - finger_r_joint15
+        - finger_r_joint16
+        - finger_r_joint17
+        - finger_r_joint18
+        - finger_r_joint19
+        - finger_r_joint20
+      step_names: [step1]
+      step1:
+        - 0.02147573103019207
+        - -1.5186409800069918
+        - 0.013805827090763945
+        - 0.004601942363450018
+        - 0.07056311624253242
+        - 0.012271846302878142
+        - 0.02454369260596323
+        - 0.009203884727106981
+        - 0.06135923151521849
+        - -0.001533980788092748
+        - 0.019941750242306266
+        - 0.007669903939221179
+        - 0.046019423636362244
+        - 0.019941750242306266
+        - 0.02147573103019207
+        - 0.009203884727106981
+        - 0.049087385212133405
+        - 0.0030679615755642153
+        - 0.02300971181807787
+        - 0.007669903939221179
+      duration: 5.0
+      epsilon: 0.2
+      action_topic: '/hand_r_controller/follow_joint_trajectory'
+      joint_states_topic: '/joint_states'
+
+/**:
+  hand_l_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+        - finger_l_joint1
+        - finger_l_joint2
+        - finger_l_joint3
+        - finger_l_joint4
+        - finger_l_joint5
+        - finger_l_joint6
+        - finger_l_joint7
+        - finger_l_joint8
+        - finger_l_joint9
+        - finger_l_joint10
+        - finger_l_joint11
+        - finger_l_joint12
+        - finger_l_joint13
+        - finger_l_joint14
+        - finger_l_joint15
+        - finger_l_joint16
+        - finger_l_joint17
+        - finger_l_joint18
+        - finger_l_joint19
+        - finger_l_joint20
+      step_names: [step1]
+      step1:
+        - -0.02147573103019207
+        - 1.5186409800069918
+        - -0.013805827090763945
+        - -0.004601942363450018
+        - -0.07056311624253242
+        - 0.012271846302878142
+        - 0.02454369260596323
+        - 0.009203884727106981
+        - -0.06135923151521849
+        - -0.001533980788092748
+        - 0.019941750242306266
+        - 0.007669903939221179
+        - -0.046019423636362244
+        - 0.019941750242306266
+        - 0.02147573103019207
+        - 0.009203884727106981
+        - -0.049087385212133405
+        - 0.0030679615755642153
+        - 0.02300971181807787
+        - 0.007669903939221179
+      duration: 5.0
+      epsilon: 0.2
+      action_topic: '/hand_l_controller/follow_joint_trajectory'
+      joint_states_topic: '/joint_states'
+
+/**:
+  swerve_steering_joint_trajectory_executor:
+    ros__parameters:
+      joint_names:
+        - left_wheel_steer
+        - right_wheel_steer
+        - rear_wheel_steer
+      step_names: [home]
+      home: [0.0, 0.0, 0.0]
+      duration: 10.0
+      position_tolerance: 0.1
+      velocity_tolerance: 0.01
+      action_topic: '/swerve_steering_initial_position_controller/follow_joint_trajectory'
+      joint_states_topic: '/joint_states'

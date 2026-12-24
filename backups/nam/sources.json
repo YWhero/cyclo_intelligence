@@ -1,0 +1,95 @@
+{
+  "ai_worker": {
+    "branch": "feature-preset-controller",
+    "gitlinks": {},
+    "head": "8d54d50cb477ce74f99e761d2771ec5f8ef7e22b",
+    "url": "https://github.com/ROBOTIS-GIT/ai_worker.git"
+  },
+  "ai_worker-feature-head-led": {
+    "branch": "feature/head-led",
+    "gitlinks": {},
+    "head": "c6afcbe99cd42517489bcbd93324c804b086c306",
+    "url": "https://github.com/ROBOTIS-GIT/ai_worker.git"
+  },
+  "container-data/albatross/workspace/head-led-dev/src/ai_worker": {
+    "branch": "feature/head-led-control-status",
+    "gitlinks": {},
+    "head": "41a0b1456c51602f6b3b53a041d705df9b05264b",
+    "url": "https://github.com/ROBOTIS-GIT/ai_worker.git"
+  },
+  "container-data/albatross/workspace/head-led-dev/src/cyclo_control": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "aae7ca85c7bac04b5b6a4811dbf70aa73d1fb370",
+    "url": "https://github.com/ROBOTIS-GIT/cyclo_control.git"
+  },
+  "container-data/albatross/workspace/head-led-dev/src/robotis_interfaces": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "96913575e695479b2c11726f60a81c7113eeec23",
+    "url": "https://github.com/ROBOTIS-GIT/robotis_interfaces.git"
+  },
+  "cyclo_intelligence": {
+    "branch": "main",
+    "gitlinks": {
+      "cyclo_brain/policy/groot/Isaac-GR00T": "e81d02b5c561dfafd0556f2a4a602016e670920c",
+      "cyclo_brain/policy/lerobot/lerobot": "240b4a0314ae0879cdd928c7f4bdc1eee9a01b3b",
+      "cyclo_brain/sdk/zenoh_ros2_sdk": "be2c4d4595305a9c282fca09820a8b3bfb8076a3"
+    },
+    "head": "23e29fce299e2fdca7b49658e724b8db297e463d",
+    "url": "https://github.com/ROBOTIS-GIT/cyclo_intelligence.git"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T": {
+    "branch": "",
+    "gitlinks": {
+      "external_dependencies/LIBERO": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+      "external_dependencies/SimplerEnv": "8a2d286c926c1371927caa7651a412b4cc331756",
+      "external_dependencies/robocasa": "d89d481ce9c76da7f179466981676e268aa842e5",
+      "external_dependencies/robocasa-gr1-tabletop-tasks": "4840e671596f93ca03651524b9f72ffb1aadfeff"
+    },
+    "head": "e81d02b5c561dfafd0556f2a4a602016e670920c",
+    "url": "https://github.com/ROBOTIS-GIT/Isaac-GR00T-n1.7.git"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T/external_dependencies/LIBERO": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "8f1084e3132a39270c3a13ebe37270a43ece2a01",
+    "reference_only": true,
+    "url": "https://github.com/Lifelong-Robot-Learning/LIBERO.git"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T/external_dependencies/SimplerEnv": {
+    "branch": "",
+    "gitlinks": {
+      "ManiSkill2_real2sim": "c2a9e87c186300b694da6f2497dd68d2c347a4b7"
+    },
+    "head": "8a2d286c926c1371927caa7651a412b4cc331756",
+    "reference_only": true,
+    "url": "https://github.com/squarefk/SimplerEnv.git"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T/external_dependencies/robocasa": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "d89d481ce9c76da7f179466981676e268aa842e5",
+    "reference_only": true,
+    "url": "https://github.com/squarefk/robocasa"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/groot/Isaac-GR00T/external_dependencies/robocasa-gr1-tabletop-tasks": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "4840e671596f93ca03651524b9f72ffb1aadfeff",
+    "reference_only": true,
+    "url": "https://github.com/robocasa/robocasa-gr1-tabletop-tasks"
+  },
+  "cyclo_intelligence/cyclo_brain/policy/lerobot/lerobot": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "240b4a0314ae0879cdd928c7f4bdc1eee9a01b3b",
+    "url": "https://github.com/ROBOTIS-GIT/lerobot-cyclo.git"
+  },
+  "cyclo_intelligence/cyclo_brain/sdk/zenoh_ros2_sdk": {
+    "branch": "",
+    "gitlinks": {},
+    "head": "be2c4d4595305a9c282fca09820a8b3bfb8076a3",
+    "url": "https://github.com/ROBOTIS-GIT/zenoh_ros2_sdk.git"
+  }
+}

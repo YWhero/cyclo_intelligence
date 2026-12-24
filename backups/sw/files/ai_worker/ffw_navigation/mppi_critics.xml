@@ -1,0 +1,6 @@
+<library path="final_goal_heading_critic">
+  <class type="mppi::critics::FinalGoalHeadingCritic"
+         base_class_type="mppi::critics::CriticFunction">
+    <description>Align with the full navigation goal while translating, regardless of local path cropping.</description>
+  </class>
+</library>
