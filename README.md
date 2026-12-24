@@ -40,12 +40,11 @@ finishes. Cyclo converts this prediction to seconds. A behavior tree can then
 advance once the estimate stays at or below a threshold. Existing gates keep
 their joint and gripper checks by default.
 
-**You need both a trained checkpoint and matching Isaac-GR00T code in the
-worker.** The stock model has no time-to-goal (TTG) head. Cyclo uses the
-second return value of `policy.get_action(observation)`. If it already contains
-one nonnegative, finite `time_to_goal` value and `time_to_goal_unit="frames"`,
-skip to [deployment](#run-the-policy-and-gate). The training changes below
-apply to your own copy of Isaac-GR00T.
+**Already trained a checkpoint?** [Run the policy and gate](#run-the-policy-and-gate)
+with a clean Cyclo checkout. The PyTorch worker loads this recipe's query and
+decoder from the checkpoint. No changes to the deployed Isaac-GR00T submodule
+or robot-specific extensions are required. A stock checkpoint without TTG
+continues to support ordinary inference and joint gates.
 
 <details>
 <summary><strong>Train a TTG head on standard GR00T N1.7</strong></summary>
@@ -59,7 +58,7 @@ an episode of `N` frames, the target is `N - 1 - i`. At 30 Hz, a 121-frame
 episode starts at 4 seconds and ends at zero. Only the training loss sees
 this label.
 
-Start at the root of a Cyclo checkout containing this feature. These steps
+Use a separate training checkout. Start at the Cyclo repository root. These steps
 target the pinned Isaac-GR00T revision `e81d02b5`. Follow its README for GPU
 prerequisites and set up Hugging Face access to the base model and backbone.
 The example uses a discrete GPU, `uv` and a LeRobot v2.x dataset copy.
@@ -67,7 +66,9 @@ The example uses a discrete GPU, `uv` and a LeRobot v2.x dataset copy.
 ```bash
 export CYCLO="$PWD"
 git submodule update --init -- cyclo_brain/policy/groot/Isaac-GR00T
-cd cyclo_brain/policy/groot/Isaac-GR00T
+git clone --no-hardlinks cyclo_brain/policy/groot/Isaac-GR00T ../groot-ttg-training
+cd ../groot-ttg-training
+git checkout --detach e81d02b5
 uv sync --python 3.10
 export DATA=/absolute/path/to/training-dataset
 export ROBOT=examples/CYCLO/ffw_sg2_rev1
@@ -139,8 +140,8 @@ if self.config.use_ttg:
 ```
 
 In `forward`, add the auxiliary loss after computing the masked flow loss
-`loss` and before returning it. The scale, Huber transition and weight below
-are starting values. Keep the scale identical during inference.
+`loss` and before returning it. The worker expects the exact query position,
+LayerNorm + Linear head and 1,000-frame scale shown here.
 
 ```python
 if self.config.use_ttg:
@@ -149,9 +150,10 @@ if self.config.use_ttg:
     loss = loss + 0.1 * F.smooth_l1_loss(pred_ttg, target, beta=0.1)
 ```
 
-### Return the prediction
+### Return predictions in the training checkout
 
-In `get_action_with_features`, change the final `return BatchFeature(...)`
+These two edits let the **training copy** report TTG for evaluation. Cyclo
+implements this readout in the worker. In `get_action_with_features`, change the final `return BatchFeature(...)`
 to `result = BatchFeature(...)`, keeping all existing fields. Append this
 after constructing `result`, outside the loop, to read the final step's query.
 
@@ -232,14 +234,27 @@ transitions before choosing a threshold.
 
 ### Run the policy and gate
 
-Use the same Isaac-GR00T implementation for training and deployment. On a
-separate Cyclo host, initialize the pinned submodule and copy your modified
-source files into it. Place the complete checkpoint under
-`docker/workspace/model/groot/ttg/`. From the Cyclo root, with inference stopped,
-[rebuild the core and worker](docker/README.md) to include the updated UI,
-adapter and model code.
+Use a clean checkout of this branch on the deployment host. Copy the complete
+checkpoint directory (including its processor and normalization statistics)
+to `docker/workspace/model/groot/ttg/checkpoint-2000/`. Adjust the XML path
+if your directory name differs. The supported format is standard N1.7 with
+`"use_ttg": true` in `config.json`, and these extra weights in
+`model.safetensors` or standard Hugging Face safetensors shards:
+
+- `action_head.ttg_token` shaped `[1, 1, input_embedding_dim]`
+- `action_head.ttg_decoder.0.{weight,bias}` for LayerNorm
+- `action_head.ttg_decoder.1.{weight,bias}` for a scalar linear projection
+
+The stock loader may report these keys as unused. Cyclo separately loads
+and checks all five tensors before connecting to the robot. It prepends the
+query at each denoising step and decodes the final query into frames.
+Use **PyTorch** for this layout. Existing TensorRT engines have a different
+sequence length. A missing or incompatible head fails LOAD.
+
+With inference stopped, run from the Cyclo root on the deployment host:
 
 ```bash
+git submodule update --init -- cyclo_brain/policy/groot/Isaac-GR00T
 ./docker/container.sh start --build
 ./docker/container.sh start-groot --build
 ```

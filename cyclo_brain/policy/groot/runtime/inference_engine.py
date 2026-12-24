@@ -33,6 +33,7 @@ import sys
 import tempfile
 import time
 import ast
+from pathlib import Path
 from typing import Optional
 
 import cv2
@@ -58,6 +59,55 @@ try:
     from hf_token_sync import sync_token_file  # noqa: E402
 except Exception:  # pragma: no cover - helper is mounted in policy containers.
     sync_token_file = None
+
+
+class _TtgDiT(torch.nn.Module):
+    """Run the README checkpoint's extra query in the stock N1.7 denoising loop."""
+
+    def __init__(self, head, model_path):
+        super().__init__()
+        from safetensors import safe_open
+
+        # AutoModel ignores these five extra tensors on the stock submodule.
+        # Read only the head, including when Hugging Face split it across shards.
+        self.register_buffer("ttg_token", torch.empty(1, 1, head.input_embedding_dim))
+        self.ttg_decoder = torch.nn.Sequential(
+            torch.nn.LayerNorm(head.hidden_size), torch.nn.Linear(head.hidden_size, 1)
+        )
+        root = Path(model_path)
+        single = root / "model.safetensors"
+        files = [single] if single.is_file() else sorted(root.glob("model-*-of-*.safetensors"))
+        weights = {}
+        for path in files:
+            with safe_open(path, framework="pt", device="cpu") as shard:
+                for key in shard.keys():
+                    if key.startswith("action_head.ttg_"):
+                        name = key.removeprefix("action_head.")
+                        if name in weights:
+                            raise ValueError(f"Duplicate TTG tensor: {key}")
+                        weights[name] = shard.get_tensor(key)
+        self.load_state_dict(weights, strict=True)
+        self.to(device=head.device, dtype=head.dtype).requires_grad_(False)
+        self.dit = head.model
+        self.query = None
+        self.eval()
+
+    def forward(self, hidden_states, **kwargs):
+        token = self.ttg_token.expand(hidden_states.size(0), -1, -1)
+        output = self.dit(hidden_states=torch.cat((token, hidden_states), dim=1), **kwargs)
+        self.query = output[:, 0]
+        return output[:, 1:]
+
+    def predict(self, policy, observation):
+        # Only the final denoising step of this request contributes a prediction.
+        self.query = None
+        with torch.inference_mode():
+            action, _ = policy.get_action(observation)
+            if self.query is None:
+                raise RuntimeError("GR00T did not run the TTG query")
+            frames = (self.ttg_decoder(self.query).float() * 1000.0).clamp_min(0)
+            self.query = None
+            return action, {"time_to_goal": frames.cpu().numpy(), "time_to_goal_unit": "frames"}
 
 
 def _ttg_frames(info) -> Optional[float]:
@@ -255,6 +305,7 @@ class GR00TInference:
         self.robot: Optional[RobotClient] = None
         self._loaded_model_path: Optional[str] = None  # track cached policy path
         self._ttg_enabled = None
+        self._ttg_dit = None
         self._loaded_acceleration_mode: str = ACCELERATION_PYTORCH
         self._loaded_acceleration_engine_path: str = ""
         self.policy_info: dict = {
@@ -342,6 +393,15 @@ class GR00TInference:
             )
 
             self.init_policy_info()
+            if self._ttg_enabled is True:
+                head = self.policy.model.action_head
+                if not hasattr(head, "ttg_token"):
+                    if acceleration_mode != ACCELERATION_PYTORCH:
+                        raise ValueError("TTG checkpoints require acceleration_mode=pytorch")
+                    if getattr(self.policy.model.config, "ttg_scale", 1000.0) != 1000.0:
+                        raise ValueError("Expected a TTG checkpoint with ttg_scale=1000")
+                    self._ttg_dit = _TtgDiT(head, model_path)
+                    head.model = self._ttg_dit
             self.init_robot_info(robot_type)
             self.robot.wait_for_ready(timeout=10.0)
 
@@ -764,7 +824,10 @@ class GR00TInference:
 
             t0 = time.monotonic()
             self.logger.info("Running GR00T inference...")
-            action, info = self.policy.get_action(observation)
+            if self._ttg_dit is None:
+                action, info = self.policy.get_action(observation)
+            else:
+                action, info = self._ttg_dit.predict(self.policy, observation)
             self.logger.info("GR00T inference completed in %.3fs", time.monotonic() - t0)
             result = self.postprocess_action(action)
             if not result["success"]:
@@ -856,6 +919,8 @@ class GR00TInference:
         robot, self.robot = self.robot, None
         self._observation_barrier = ExecutionObservationBarrier()
         self.policy = None
+        self._ttg_dit = None
+        self._ttg_enabled = None
         self._loaded_model_path = None
         self._loaded_acceleration_mode = ACCELERATION_PYTORCH
         self._loaded_acceleration_engine_path = ""

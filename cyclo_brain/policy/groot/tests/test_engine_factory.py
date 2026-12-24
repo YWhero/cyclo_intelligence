@@ -7,9 +7,17 @@ import importlib.util
 import numpy as np
 import sys
 import types
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from pathlib import Path
+
+
+try:
+    import torch as real_torch
+    from safetensors.torch import save_file
+except ImportError:
+    real_torch = None
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -39,7 +47,7 @@ class GR00TEngineFactoryTests(unittest.TestCase):
             ROTATE_180=1,
             ROTATE_90_COUNTERCLOCKWISE=2,
         )
-        _install_stub("torch", inference_mode=lambda: None,
+        _install_stub("torch", nn=types.SimpleNamespace(Module=object), inference_mode=lambda: None,
                       cuda=types.SimpleNamespace(is_initialized=lambda: False, empty_cache=Mock()))
         _install_stub("gr00t")
         _install_stub("gr00t.model")
@@ -109,6 +117,69 @@ class GR00TEngineFactoryTests(unittest.TestCase):
                 self.assertTrue(result["success"], result)
                 np.testing.assert_array_equal(result["action_chunk"], [1., 2., 3., 4.])
                 self.assertEqual(result.get("ttg"), expected)
+
+    def test_stock_policy_runs_checkpoint_query_without_training_code(self):
+        if real_torch is None:
+            self.skipTest("requires torch and safetensors")
+        torch = real_torch
+        sys.modules["torch"] = torch
+        module = self.load_module()
+
+        class DiT(torch.nn.Module):
+            def forward(self, hidden_states, timestep):
+                return hidden_states + timestep * hidden_states.mean(dim=1, keepdim=True)
+
+        token = torch.tensor([[[0., 1., 2.]]])
+        states = torch.tensor([[[3., 0., 0.], [0., 2., 1.]]])
+        decoder = torch.nn.Sequential(torch.nn.LayerNorm(3), torch.nn.Linear(3, 1))
+        with torch.no_grad():
+            decoder[1].weight.fill_(0.)
+            decoder[1].weight[0, 0] = 0.1
+            decoder[1].bias.fill_(0.25)
+        weights = {"action_head.ttg_decoder." + k: v for k, v in decoder.state_dict().items()}
+        query = {"action_head.ttg_token": token}
+        reference = DiT()(torch.cat([token, states], dim=1), timestep=2)
+        frames = float(decoder(reference[:, 0]).item() * 1000)
+
+        for layout in ("single", "sharded", "incomplete"):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as folder:
+                if layout == "sharded":
+                    save_file(query, folder + "/model-00001-of-00002.safetensors")
+                    save_file(weights, folder + "/model-00002-of-00002.safetensors")
+                else:
+                    save_file(query if layout == "incomplete" else {**query, **weights},
+                              folder + "/model.safetensors")
+                head = types.SimpleNamespace(model=DiT(), hidden_size=3, input_embedding_dim=3,
+                                             dtype=torch.float32, device="cpu")
+                model = types.SimpleNamespace(action_head=head, config=types.SimpleNamespace(use_ttg=True))
+
+                def get_action(_):
+                    for step in (1, 2):
+                        out = head.model(hidden_states=states, timestep=step)
+                    return {"arm": out[:, -1:].numpy()}, {}
+
+                policy = types.SimpleNamespace(model=model, get_action=get_action,
+                    modality_configs={"action": {"modality_keys": ["arm"]}})
+                engine = module.create_engine()
+                engine.init_robot_info = lambda _: setattr(engine, "robot", Mock())
+                engine.preprocess = Mock(return_value={})
+                engine._sync_hf_token_for_gated_backbones = Mock()
+                request = types.SimpleNamespace(model_path=folder, robot_type="test",
+                                                acceleration_mode="pytorch", task_instruction="pick")
+                with patch.object(module, "Gr00tPolicy", return_value=policy):
+                    loaded = engine.load_policy(request)
+                    if layout == "incomplete":
+                        self.assertFalse(loaded["success"])
+                        self.assertIn("ttg_decoder", loaded["message"])
+                        self.assertFalse(engine.is_ready)
+                        continue
+                    self.assertTrue(loaded["success"], loaded)
+                    self.assertTrue(engine.load_policy(request)["success"])
+                    result = engine.get_action_chunk(request)
+                    np.testing.assert_allclose(result["action_chunk"], reference[0, -1].numpy())
+                    self.assertAlmostEqual(result["ttg"]["frames"], frames, places=4)
+                    engine.cleanup()
+                    self.assertIsNone(engine._ttg_dit)
 
     def test_resume_uses_fresh_selected_snapshot_and_resets_without_reloading(self):
         from dataclasses import replace
