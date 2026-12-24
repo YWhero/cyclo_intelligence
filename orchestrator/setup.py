@@ -110,6 +110,7 @@ setup(
     entry_points={
         'console_scripts': [
             'orchestrator_node = orchestrator.orchestrator_node:main',
+            'depth_preview = orchestrator.depth_preview:main',
             'bt_node = orchestrator.bt.bt_node:main',
         ],
     },

@@ -21,6 +21,7 @@ import rosConnectionManager from '../utils/rosConnectionManager';
 import controlRosConnectionManager from '../utils/controlRosConnectionManager';
 
 const TOPIC_TYPES = {
+  '/joint_states': 'sensor_msgs/msg/JointState',
   '/arm_hand/joint_states': 'sensor_msgs/msg/JointState',
   '/map': 'nav_msgs/msg/OccupancyGrid',
   '/global_costmap/costmap': 'nav_msgs/msg/OccupancyGrid',
@@ -33,6 +34,7 @@ const TOPIC_TYPES = {
   '/plan': 'nav_msgs/msg/Path',
   '/tf': 'tf2_msgs/msg/TFMessage',
   '/tf_static': 'tf2_msgs/msg/TFMessage',
+  '/groot/ttg': 'std_msgs/msg/String',
   '/bt/status': 'std_msgs/msg/String',
   '/bt/active_nodes': 'std_msgs/msg/String',
   '/leader/mission_canvas_mobile/ready': 'std_msgs/msg/Bool',

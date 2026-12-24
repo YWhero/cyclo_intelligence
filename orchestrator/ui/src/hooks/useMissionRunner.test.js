@@ -18,6 +18,7 @@ import { deliveryExecutionSpots, deliveryTaskXml, deliveryGoalProgress } from '.
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useMissionRunner } from "./useMissionRunner";
 import { RunnerStatus, WaypointState } from "./missionRunnerCore";
+import { deriveMissionRouteView } from "../features/mapWorkspace/lib/missionRouteView";
 
 const filledBt = [
   '<root BTCPP_format="4" main_tree_to_execute="MainTree">',
@@ -77,6 +78,26 @@ function makeHarness(overrides = {}) {
     onMessage: props.onMessage,
   };
 }
+
+test("returns from Waypoint 4 to Waypoint 2 and excludes disconnected Waypoint 3", async () => {
+  const spots = [3, 2, 4].map((id) => ({
+    id: `wp${id}`, label: `Waypoint ${id}`, pose: { x: id, y: 0, yaw: 0 },
+  }));
+  const route = deriveMissionRouteView({
+    spots,
+    flowNodes: spots.map((spot, index) => ({ id: spot.id, position: { x: index, y: 0 } })),
+    flowEdges: [{ source: "wp2", target: "wp4" }, { source: "wp4", target: "wp2" }],
+  });
+  const h = makeHarness({ orderedSpots: route.executionSpots, resolveBtXml: () => emptyBt });
+  act(() => { h.view.result.current.start(); });
+
+  await waitFor(() => expect(h.view.result.current.status).toBe(RunnerStatus.DONE));
+  expect(h.sendGoals.mock.calls[0][0].map((goal) => goal.x)).toEqual([2, 4]);
+  expect(h.sendGoal).toHaveBeenCalledWith(2, 0, 0, expect.any(Object));
+  expect(h.view.result.current.progress.map((entry) => entry.label)).toEqual([
+    "Waypoint 2", "Waypoint 4", "Waypoint 2",
+  ]);
+});
 
 // Drive a fresh running→completed edge for the tree just loaded.
 async function completeBt(btStatusRef) {

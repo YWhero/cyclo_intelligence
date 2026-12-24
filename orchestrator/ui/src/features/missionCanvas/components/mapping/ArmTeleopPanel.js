@@ -68,7 +68,7 @@ export default function ArmTeleopPanel({ disabled = false, onMovingChange }) {
           <ActionButton key={pose.key} variant="secondary" active={state.direction === pose.key}
             disabled={!!reason || !state.active || !!state.direction} onClick={() => act("movePose", pose.key)}>
             <span>{pose.label}<span className="block text-[10px] font-normal mt-1">
-              {pose.preset_id === 2 ? "Home" : pose.preset_id === 1 ? "Ready" : pose.preset_id === 3 ? "Outward" : "Pedal"}
+              {pose.display_name || (pose.preset_id === 2 ? "Home" : pose.preset_id === 1 ? "Ready" : pose.preset_id === 3 ? "Outward" : "Pedal")}
             </span></span>
           </ActionButton>
         ))}

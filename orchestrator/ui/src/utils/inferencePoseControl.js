@@ -1,6 +1,7 @@
 // Copyright 2026 ROBOTIS CO., LTD.
 // Licensed under the Apache License, Version 2.0.
 import ROSLIB from 'roslib';
+import sh5TaskPoses from './sh5TaskPoses.json';
 import { connectedTopic } from '../features/missionCanvas/lib/jointTeleop';
 import { trajectoryPublisher } from './gripperControl';
 
@@ -32,8 +33,55 @@ export const POSE_GROUPS = {
     observed: [], poses: [[-0.12159]] },
 };
 
-export function groupPositions(message, group) {
-  const joints = POSE_GROUPS[group]?.joints;
+// Captured from /joint_states on 2026-12-09, ordered finger_r_joint1..20.
+const SH5_OPEN_RIGHT_HAND = [
+  0.02147573103019207, -1.5186409800069918, 0.013805827090763945, 0.004601942363450018,
+  0.07056311624253242, 0.012271846302878142, 0.02454369260596323, 0.009203884727106981,
+  0.06135923151521849, -0.001533980788092748, 0.019941750242306266, 0.007669903939221179,
+  0.046019423636362244, 0.019941750242306266, 0.02147573103019207, 0.009203884727106981,
+  0.049087385212133405, 0.0030679615755642153, 0.02300971181807787, 0.007669903939221179,
+];
+// SH5 URDF reflects across Y: X/Z rotation axes reverse, Y axes retain their sign.
+const SH5_OPEN_LEFT_HAND = SH5_OPEN_RIGHT_HAND.map((value, index) =>
+  [0, 1, 2, 3, 4, 8, 12, 16].includes(index) ? -value : value);
+
+export function poseGroupsForRobot(robotType) {
+  if (!/^ffw_sh5(?:_rev1)?$/i.test(robotType || '')) return POSE_GROUPS;
+  const groups = {};
+  for (const [group, part] of [['left', 'arm_l'], ['right', 'arm_r'], ['head', 'head'], ['lift', 'lift'], ['hand_left', 'hand_l'], ['hand_right', 'hand_r']]) {
+    const arm = part.startsWith('arm_');
+    const hand = part.startsWith('hand_');
+    const side = part.endsWith('_l') ? 'l' : 'r';
+    const joints = arm ? Array.from({ length: 7 }, (_, i) => `arm_${side}_joint${i + 1}`)
+      : hand ? Array.from({ length: 20 }, (_, i) => `finger_${side}_joint${i + 1}`) : POSE_GROUPS[group].joints;
+    const topic = arm ? `/leader/joint_trajectory_command_broadcaster_${side === 'l' ? 'left' : 'right'}/joint_trajectory`
+      : hand ? `/leader/joint_trajectory_command_broadcaster_${side === 'l' ? 'left' : 'right'}_hand/joint_trajectory`
+        : `/leader/joystick_controller_${group === 'head' ? 'left' : 'right'}/joint_trajectory`;
+    groups[group] = {
+      label: hand ? `${side === 'l' ? 'Left' : 'Right'} hand` : POSE_GROUPS[group].label,
+      joints, tolerance: hand ? .10 : group === 'lift' ? .003 : .02,
+      ...(hand ? { limitMargin: .10 } : {}),
+      ...(group === 'head' ? { recoveryJoint: 'head_joint1', recoveryUpper: .83 } : {}),
+      speed: hand ? .35 : group === 'lift' ? .04 : .25,
+      routes: [{ controller: `${part}_controller`, topic, start: 0, end: joints.length }],
+      observed: [],
+      poseLabels: [
+        ...(arm ? POSE_GROUPS[group].poses.map((_, index) => `${POSE_GROUPS[group].label} pose ${index + 1}`)
+          : hand ? ['Open hand'] : group === 'head' ? ['Head home'] : ['Lift height 1']),
+        'Task905', 'Task943',
+      ],
+      poses: [
+        ...(arm ? POSE_GROUPS[group].poses.map(pose => pose.slice(0, 7))
+          : hand ? [[...(side === 'l' ? SH5_OPEN_LEFT_HAND : SH5_OPEN_RIGHT_HAND)]] : group === 'head' ? [[0, 0]] : POSE_GROUPS.lift.poses),
+        ...['Task905', 'Task943'].map(task => sh5TaskPoses[task][part].map(value => group === 'lift' ? Math.min(0, value) : value)),
+      ],
+    };
+  }
+  return groups;
+}
+
+export function groupPositions(message, group, groups = POSE_GROUPS) {
+  const joints = groups[group]?.joints;
   if (!joints || !Array.isArray(message?.name) || !Array.isArray(message?.position)) return null;
   const values = joints.map((name) => {
     const index = message.name.indexOf(name);
@@ -56,16 +104,27 @@ export function parseJointLimits(xml) {
   return limits;
 }
 
-export function poseDuration(group, current, target, hold = false) {
+function withinLimits(value, [lower, upper], margin) {
+  return Number.isFinite(value) && value >= lower - margin && value <= upper + margin;
+}
+
+function boundPositions(values, joints, limits) {
+  return values.map((value, i) => {
+    const [lower, upper] = limits[joints[i]];
+    return Math.min(upper, Math.max(lower, value));
+  });
+}
+
+export function poseDuration(group, current, target, hold = false, groups = POSE_GROUPS) {
   if (hold) return 1;
-  const config = POSE_GROUPS[group];
+  const config = groups[group];
   // Zero endpoint velocities give cubic interpolation; its peak is 1.5 * delta / T.
   const delta = Math.max(...current.map((value, i) => Math.abs(target[i] - value)));
   return Math.ceil(Math.max(3, 1.5 * delta / config.speed) * 10) / 10;
 }
 
-export function poseTrajectories(group, current, target, duration, owner) {
-  const config = POSE_GROUPS[group];
+export function poseTrajectories(group, current, target, duration, owner, groups = POSE_GROUPS, fromFeedback = false) {
+  const config = groups[group];
   if (!config || current.length !== config.joints.length || target.length !== config.joints.length ||
       ![...current, ...target, duration].every(Number.isFinite) || duration <= 0) throw new Error('Invalid pose');
   const milliseconds = Math.round(duration * 1000);
@@ -73,7 +132,7 @@ export function poseTrajectories(group, current, target, duration, owner) {
     header: { stamp: { sec: 0, nanosec: 0 }, frame_id: owner },
     joint_names: config.joints.slice(start, end),
     points: [
-      { positions: current.slice(start, end), velocities: Array(end - start).fill(0), time_from_start: { sec: 0, nanosec: 0 } },
+      ...(fromFeedback ? [] : [{ positions: current.slice(start, end), velocities: Array(end - start).fill(0), time_from_start: { sec: 0, nanosec: 0 } }]),
       { positions: target.slice(start, end), velocities: Array(end - start).fill(0),
         time_from_start: { sec: Math.floor(milliseconds / 1000), nanosec: (milliseconds % 1000) * 1000000 } },
     ],
@@ -83,7 +142,8 @@ export function poseTrajectories(group, current, target, duration, owner) {
 // Sends finite trajectories on a click. Controllers retain the final target;
 // the UI never streams a held pose over a subsequent inference command.
 export class InferencePoseClient {
-  constructor(ros, now = () => performance.now()) {
+  constructor(ros, now = () => performance.now(), robotType = 'ffw_sg2_rev1') {
+    this.groups = poseGroupsForRobot(robotType);
     this.ros = ros; this.now = now; this.enabled = false; this.closed = false;
     this.positions = {}; this.stateAt = -Infinity; this.controllers = {}; this.controllerAt = -Infinity;
     this.limits = {}; this.otherCommandAt = {}; this.holding = {}; this.failures = {};
@@ -96,13 +156,13 @@ export class InferencePoseClient {
     };
     subscribe('/joint_states', 'sensor_msgs/msg/JointState', (message) => {
       if (this.closed) return;
-      this.positions = Object.fromEntries(Object.keys(POSE_GROUPS).map((group) => [group, groupPositions(message, group)]));
+      this.positions = Object.fromEntries(Object.keys(this.groups).map((group) => [group, groupPositions(message, group, this.groups)]));
       this.stateAt = this.now();
       Object.entries(this.holding).forEach(([group, target]) => {
         if (!this.positions[group] || !this.atTarget(group, target)) delete this.holding[group];
       });
     });
-    Object.entries(POSE_GROUPS).forEach(([group, config]) => {
+    Object.entries(this.groups).forEach(([group, config]) => {
       config.routes.forEach(({ topic }) => { this.publishers[topic] = trajectoryPublisher(ros, topic); });
       [...config.routes.map((route) => route.topic), ...config.observed].forEach((topic) => {
         subscribe(topic, 'trajectory_msgs/msg/JointTrajectory', (message) => {
@@ -128,22 +188,31 @@ export class InferencePoseClient {
   setEnabled(enabled) { this.enabled = enabled; }
   isBusy() { return !!this.moving; }
   atTarget(group, target) {
-    return this.positions[group]?.every((value, i) => Math.abs(value - target[i]) <= POSE_GROUPS[group].tolerance);
+    return this.positions[group]?.every((value, i) => Math.abs(value - target[i]) <= this.groups[group].tolerance);
+  }
+  recoveringHead(group) {
+    const config = this.groups[group];
+    if (!config?.recoveryJoint) return false;
+    const index = config.joints.indexOf(config.recoveryJoint);
+    const value = this.positions[group]?.[index];
+    const upper = this.limits[config.recoveryJoint]?.[1];
+    return value > upper && value <= config.recoveryUpper;
   }
   blocker(group) {
     if (this.closed || !this.ros.isConnected) return 'ROS disconnected';
     if (!this.enabled) return 'Clear inference before preparing poses';
     if (this.now() - (this.otherCommandAt[group] ?? -Infinity) < 1000) return 'Stop the other robot control source first';
     if (!this.positions[group] || this.now() - this.stateAt > 750) return 'Waiting for fresh joint feedback';
-    const config = POSE_GROUPS[group];
+    const config = this.groups[group];
     if (!config?.joints.every((joint) => this.limits[joint])) return 'Waiting for live robot joint limits';
-    if (this.positions[group].some((value, i) => value < this.limits[config.joints[i]][0] - .01 || value > this.limits[config.joints[i]][1] + .01)) return 'Measured pose is outside robot limits';
+    if (this.positions[group].some((value, i) => !(config.joints[i] === config.recoveryJoint && this.recoveringHead(group)) &&
+        !withinLimits(value, this.limits[config.joints[i]], config.limitMargin ?? .01))) return 'Measured pose is outside robot limits';
     if (this.now() - this.controllerAt > 2000) return 'Waiting for controller status';
     const inactive = config.routes.find((route) => this.controllers[route.controller] !== 'active');
     return inactive ? `${inactive.controller} is ${this.controllers[inactive.controller] || 'unavailable'}` : '';
   }
   snapshot() {
-    return { positions: { ...this.positions }, reasons: Object.fromEntries(Object.keys(POSE_GROUPS).map((group) => [group, this.blocker(group)])),
+    return { recoveringHead: this.recoveringHead('head'), positions: { ...this.positions }, reasons: Object.fromEntries(Object.keys(this.groups).map((group) => [group, this.blocker(group)])),
       failures: { ...this.failures }, holding: { ...this.holding }, busy: this.isBusy(), moving: this.moving };
   }
   clearRequest(key) {
@@ -186,15 +255,28 @@ export class InferencePoseClient {
     });
   }
   command(group, poseIndex, hold = false) {
-    const config = POSE_GROUPS[group];
+    const config = this.groups[group];
     if (!config || this.blocker(group) || (this.moving && (!hold || this.moving.group !== group))) return false;
     const current = this.positions[group];
-    const target = hold ? [...current] : config.poses[poseIndex];
-    if (!target || target.some((value, i) => !Number.isFinite(value) || value < this.limits[config.joints[i]][0] || value > this.limits[config.joints[i]][1])) {
+    const recovery = this.recoveringHead(group);
+    let requested = hold ? current : config.poses[poseIndex];
+    if (hold && recovery) {
+      requested = current.map((value, i) => config.joints[i] === config.recoveryJoint ? this.limits[config.recoveryJoint][1] : value);
+    }
+    const taskHeadPreset = config.recoveryJoint && !hold && ['Task905', 'Task943'].includes(config.poseLabels[poseIndex]);
+    if (!requested || requested.some((value, i) => {
+      const joint = config.joints[i];
+      const limits = this.limits[joint];
+      // The recorded SH5 task pitch is calibrated against the legacy URDF stop.
+      if (taskHeadPreset && joint === config.recoveryJoint && value === .78 && Math.abs(limits[1] - .6951) <= 1e-6) return false;
+      return !withinLimits(value, limits, config.limitMargin ?? 0);
+    })) {
       this.failures[group] = 'Requested pose exceeds the live robot limits'; return false;
     }
-    const duration = poseDuration(group, current, target, hold);
-    const trajectories = poseTrajectories(group, current, target, duration, this.owner);
+    const start = config.limitMargin ? boundPositions(current, config.joints, this.limits) : current;
+    const target = config.limitMargin ? boundPositions(requested, config.joints, this.limits) : requested;
+    const duration = poseDuration(group, current, target, hold && !recovery, this.groups);
+    const trajectories = poseTrajectories(group, start, target, duration, this.owner, this.groups, recovery);
     delete this.failures[group]; delete this.holding[group];
     this.moving = { group, poseIndex, target: [...target], hold, duration, until: this.now() + duration * 1000 };
     try {

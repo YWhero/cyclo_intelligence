@@ -179,7 +179,9 @@ class RobotClient:
         domain_id: Optional[int] = None,
         enable_command_publishers: bool = False,
         enable_preview_publisher: bool = False,
+        tactile_names: Optional[list[str]] = None,
     ):
+        self._closed = True  # Constructor validation may fail before subscribers exist.
         section = robot_schema.load_robot_section(robot_type)
         self._urdf_path = robot_schema.get_urdf_path(section)
         # Phase 4: yaml is VLA-semantic (observation.images / state +
@@ -187,6 +189,15 @@ class RobotClient:
         # the cameras / joint_groups / sensors shape RobotClient and the
         # downstream inference engines have always consumed.
         self._config = _build_runtime_config(section)
+        # Raw tactile recording does not imply live policy subscriptions.
+        # Only a caller loading a tactile model opts into these two streams.
+        tactile_config = robot_schema.get_tactile_topics(section)
+        self._tactile_names = tuple(dict.fromkeys(tactile_names or []))
+        missing = set(self._tactile_names) - set(tactile_config)
+        if missing:
+            raise ValueError(f"Missing tactile sensor configuration: {sorted(missing)}")
+        for name in self._tactile_names:
+            self._config["sensors"][name] = tactile_config[name]
 
         self._robot_type = robot_type
         self._sync_check = sync_check
@@ -305,6 +316,10 @@ class RobotClient:
             self._subscribers.append(sub)
             logger.debug(f"Subscribed joint: {group_name} -> {group_cfg['topic']}")
 
+        tactile_kwargs = {}
+        if self._tactile_names:
+            tactile_kwargs = self._tactile_subscriber_kwargs()
+
         # Additional sensors. ``sensor_cfg`` may carry an optional
         # ``type_hash`` override — escape hatch for messages where
         # zenoh_ros2_sdk's hash computation needs to be pinned to a known
@@ -315,11 +330,30 @@ class RobotClient:
                 msg_type=sensor_cfg["msg_type"],
                 callback=lambda msg, name=sensor_name: self._update_sensor(name, msg),
             )
+            if sensor_name in self._tactile_names:
+                sub_kwargs.update(tactile_kwargs)
             if sensor_cfg.get("type_hash"):
                 sub_kwargs["type_hash"] = sensor_cfg["type_hash"]
             sub = ROS2Subscriber(**sub_kwargs)
             self._subscribers.append(sub)
             logger.debug(f"Subscribed sensor: {sensor_name} -> {sensor_cfg['topic']}")
+
+    def _tactile_subscriber_kwargs(self):
+        """Register only the selected tactile wire types, without an online clone."""
+        from zenoh_ros2_sdk.session import ZenohSession
+        from zenoh_ros2_sdk.utils import get_type_hash
+        from .messages import HAND_PRESSURES_DEF, HAND_PRESSURES_DEPENDENCIES
+
+        session = ZenohSession.get_instance(self._router_ip, self._router_port)
+        for name, definition in HAND_PRESSURES_DEPENDENCIES.items():
+            session.register_message_type(definition, name)
+        return {
+            "msg_definition": HAND_PRESSURES_DEF,
+            "type_hash": get_type_hash(
+                "robotis_interfaces/msg/HandPressures", HAND_PRESSURES_DEF,
+                HAND_PRESSURES_DEPENDENCIES,
+            ),
+        }
 
     def _init_command_publishers(self):
         """Create publishers for configured action topics."""
@@ -459,11 +493,40 @@ class RobotClient:
         except Exception as e:
             logger.warning(f"Failed to parse joint from {group_name}: {e}")
 
+    @staticmethod
+    def _parse_hand_pressures(msg, side: str) -> np.ndarray:
+        """SH5 raw pressure order: sensors 1..5, Present Pressure 1..9.
+
+        Resolve by message names, never by incidental array iteration order.
+        No baseline subtraction or physical 3x3 taxel geometry is applied.
+        """
+        expected_sensors = [f"finger_{side}_sensor{i}" for i in range(1, 6)]
+        sensors = {sensor.sensor_name: sensor for sensor in msg.sensors}
+        if len(msg.sensors) != 5 or set(sensors) != set(expected_sensors):
+            raise ValueError("SH5 tactile input requires the five named finger sensors")
+        expected_channels = [f"Present Pressure {i}" for i in range(1, 10)]
+        frames = []
+        for name in expected_sensors:
+            sensor = sensors[name]
+            if len(sensor.pressure_names) != 9 or len(sensor.pressure_values) != 9:
+                raise ValueError(f"Tactile sensor {name} must contain nine pressure channels")
+            channels = dict(zip(sensor.pressure_names, sensor.pressure_values))
+            if set(channels) != set(expected_channels):
+                raise ValueError(f"Unexpected tactile pressure channel names: {name}")
+            frames.append([channels[key] for key in expected_channels])
+        values = np.asarray(frames, dtype=np.float32).reshape(45)
+        if not np.isfinite(values).all():
+            raise ValueError("Tactile pressures must be finite")
+        return values
+
     def _update_sensor(self, sensor_name: str, msg):
         """Parse sensor messages (Odometry, Twist, etc.)."""
         try:
             data = {}
-            if sensor_name == "odom":
+            if sensor_name in getattr(self, "_tactile_names", ()):
+                side = "l" if sensor_name == "left_hand_pressure" else "r"
+                data = {"pressures": self._parse_hand_pressures(msg, side)}
+            elif sensor_name == "odom":
                 pos = msg.pose.pose.position
                 ori = msg.pose.pose.orientation
                 lin = msg.twist.twist.linear
@@ -487,6 +550,11 @@ class RobotClient:
                 self._sensor_timestamps[sensor_name] = time.time()
                 self._sensor_received_monotonic[sensor_name] = time.monotonic()
         except Exception as e:
+            if sensor_name in getattr(self, "_tactile_names", ()):
+                with self._lock:
+                    self._sensors.pop(sensor_name, None)
+                    self._sensor_timestamps.pop(sensor_name, None)
+                    self._sensor_received_monotonic.pop(sensor_name, None)
             logger.warning(f"Failed to parse sensor {sensor_name}: {e}")
 
     # ------------------------------------------------------------------ #
@@ -1088,6 +1156,7 @@ class RobotClient:
         format: str = 'rgb',
         camera_names: Optional[list[str]] = None,
         joint_groups: Optional[list[str]] = None,
+        sensor_names: Optional[list[str]] = None,
     ) -> dict:
         """Atomically copy selected sensor values and local receive timestamps.
 
@@ -1114,7 +1183,22 @@ class RobotClient:
                         raise RuntimeError(f'Observation {label}:{name} or receive timestamp unavailable')
                     result[name] = source[name].copy()
                     received[f'{label}:{name}'] = timestamps[name]
+            sensors = {}
+            for name in sensor_names or []:
+                data = self._sensors.get(name, {})
+                stamp = self._sensor_received_monotonic.get(name)
+                if "pressures" not in data or stamp is None:
+                    raise RuntimeError(f"Observation sensor:{name} or receive timestamp unavailable")
+                sensors[name] = data["pressures"].copy()
+                received[f"sensor:{name}"] = stamp
             read_monotonic = time.monotonic()
+        if 'right_hand_pressure' in sensors:
+            import catd_stream
+            corrected = catd_stream.read([read_monotonic])
+            if corrected is not None:
+                frames, stamps = corrected
+                sensors['right_hand_pressure'] = frames[0]
+                received['sensor:right_hand_pressure'] = stamps[0]
         if not received:
             raise RuntimeError('Observation snapshot requires at least one received sensor')
         try:
@@ -1137,7 +1221,7 @@ class RobotClient:
         if format == 'rgb':
             images = {name: cv2.cvtColor(value, cv2.COLOR_BGR2RGB)
                       for name, value in images.items()}
-        return {'images': images, 'joints': joints, 'timing': timing}
+        return {'images': images, 'joints': joints, 'sensors': sensors, 'timing': timing}
 
     def get_observation(
         self,

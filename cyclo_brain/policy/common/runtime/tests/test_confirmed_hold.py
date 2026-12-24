@@ -64,8 +64,71 @@ class ConfirmedHoldTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, 'not confirmed'):
                         h.hold_current_pose(robot, ['arm', 'mobile'], timeout=.3)
 
+    def test_sh5_finger_settling_offset_does_not_relax_arm_hold(self):
+        class NamedRobot(FeedbackRobot):
+            def __init__(self, clock, name, offset):
+                super().__init__(clock)
+                self.name, self.offset = name, offset
+            def publish_current_pose_hold(self, keys, duration_s):
+                receipt = super().publish_current_pose_hold(keys, duration_s)
+                receipt['positions'] = {self.name: .4}
+                return receipt
+            def current_hold_feedback(self):
+                return {'positions': {self.name: .4 + self.offset},
+                        'received': {self.name: self.clock.now}}
+        for name, offset, succeeds in [('finger_l_joint17', .04449, True),
+                                       ('finger_r_joint17', .04449, True),
+                                       ('arm_l_joint7', .04449, False),
+                                       ('finger_l_joint17', .08, True),
+                                       ('finger_l_joint17', .12, False)]:
+            with self.subTest(name=name, offset=offset):
+                clock = Clock(); robot = NamedRobot(clock, name, offset)
+                with patch.object(h.time, 'monotonic', clock.monotonic), patch.object(h.time, 'sleep', clock.sleep):
+                    if succeeds:
+                        h.hold_current_pose(robot, ['arm'], timeout=.3)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, name):
+                            h.hold_current_pose(robot, ['arm'], timeout=.3)
+
     def test_legacy_publisher_ack_without_receipt_is_not_confirmation(self):
         class LegacyRobot:
             def publish_current_pose_hold(self, *args, **kwargs): return None
         with self.assertRaisesRegex(RuntimeError, 'does not support'):
             h.hold_current_pose(LegacyRobot(), ['arm'], timeout=.01)
+
+class HandHoldToleranceTests(unittest.TestCase):
+    def test_stationary_sh5_finger_settling_offset_confirms_but_arm_offset_does_not(self):
+        class OffsetJoint(FeedbackRobot):
+            def __init__(self, clock, joint, offset):
+                super().__init__(clock)
+                self.joint, self.offset = joint, offset
+            def publish_current_pose_hold(self, keys, duration_s):
+                return {'positions': {self.joint: .4}, 'commanded_at': 0., 'mobile': False}
+            def current_hold_feedback(self):
+                return {'positions': {self.joint: .4 + self.offset},
+                        'received': {self.joint: self.clock.now}, 'odom': {}, 'odom_received': 0.}
+        for joint, offset, confirms in [('finger_l_joint17', .04449, True),
+                                         ('finger_r_joint9', .04449, True),
+                                         ('finger_l_joint17', .08, True),
+                                         ('finger_l_joint17', .12, False),
+                                         ('arm_l_joint1', .04449, False)]:
+            with self.subTest(joint=joint, offset=offset):
+                clock = Clock(); robot = OffsetJoint(clock, joint, offset)
+                with patch.object(h.time, 'monotonic', clock.monotonic), patch.object(h.time, 'sleep', clock.sleep):
+                    if confirms:
+                        h.hold_current_pose(robot, ['arm'], timeout=.3)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, 'off-target: ' + joint):
+                            h.hold_current_pose(robot, ['arm'], timeout=.3)
+
+    def test_larger_finger_tolerance_still_rejects_motion(self):
+        class MovingFinger(FeedbackRobot):
+            def publish_current_pose_hold(self, keys, duration_s):
+                return {'positions': {'finger_l_joint17': .4}, 'commanded_at': 0., 'mobile': False}
+            def current_hold_feedback(self):
+                return {'positions': {'finger_l_joint17': .4 + .2 * self.clock.now},
+                        'received': {'finger_l_joint17': self.clock.now}, 'odom': {}, 'odom_received': 0.}
+        clock = Clock(); robot = MovingFinger(clock)
+        with patch.object(h.time, 'monotonic', clock.monotonic), patch.object(h.time, 'sleep', clock.sleep):
+            with self.assertRaisesRegex(RuntimeError, 'not confirmed'):
+                h.hold_current_pose(robot, ['hand'], timeout=.2)

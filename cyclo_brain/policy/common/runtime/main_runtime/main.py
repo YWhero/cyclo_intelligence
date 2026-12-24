@@ -107,6 +107,7 @@ class MainRuntime:
         self._engine_client = engine_client
         self._command_srv = None
         self._subtask_status_pub = None
+        self._ttg_pub = None
         self._shutdown = threading.Event()
 
     def start(self) -> None:
@@ -137,8 +138,25 @@ class MainRuntime:
         )
         logger.info("InferenceCommand service up at /%s/inference_command", self._backend)
         logger.info("ZENOH_SUB_READY")
+        next_status = 0.0
         while not self._shutdown.is_set():
             if self._backend == 'groot':
+                # Wake on new predictions without blocking the control loop on ROS I/O.
+                self._requester.ttg.updated.clear()
+                try:
+                    if self._ttg_pub is None:
+                        self._ttg_pub = ROS2Publisher(
+                            topic='/groot/ttg', msg_type='std_msgs/msg/String',
+                            router_ip=self._router_ip, router_port=self._router_port,
+                            domain_id=self._domain_id)
+                    self._ttg_pub.publish(data=json.dumps(self._requester.ttg.snapshot()))
+                except Exception as error:
+                    logger.warning('TTG telemetry publish failed: %s', error)
+                now = time.monotonic()
+                if now < next_status:
+                    self._requester.ttg.updated.wait(timeout=next_status - now)
+                    continue
+                next_status = now + 1.0
                 state = handler.subtask_state()
                 if state['available'] or self._subtask_status_pub is not None:
                     try:
@@ -152,7 +170,9 @@ class MainRuntime:
                             data=json.dumps(state)))
                     except Exception as error:
                         logger.warning('subtask state publish failed: %s', error)
-            self._shutdown.wait(timeout=1.0)
+                self._requester.ttg.updated.wait(timeout=1.0)
+            else:
+                self._shutdown.wait(timeout=1.0)
 
     def _wait_for_engine_ready(self) -> None:
         timeout_s = float(os.environ.get("ENGINE_READY_TIMEOUT_S", "120.0"))
@@ -181,6 +201,9 @@ class MainRuntime:
     def shutdown(self) -> None:
         self._shutdown.set()
         self._control_loop.shutdown()
+        if self._ttg_pub is not None:
+            self._ttg_pub.close()
+            self._ttg_pub = None
         if self._subtask_status_pub is not None:
             self._subtask_status_pub.close()
             self._subtask_status_pub = None

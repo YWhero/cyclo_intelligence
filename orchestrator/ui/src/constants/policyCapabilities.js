@@ -15,8 +15,10 @@
 //
 // Grow this map one line at a time as policies are validated end-to-end.
 export const POLICY_REQUIRES_INSTRUCTION = {
+  'rho:rho': true,
   'groot:n17': true,
   'lerobot:act': false,
+  'vitacformer:vitacformer': false,
   'lerobot:diffusion': false,
   'lerobot:smolvla': true,
   'lerobot:xvla': true,
@@ -25,6 +27,7 @@ export const POLICY_REQUIRES_INSTRUCTION = {
   'lerobot:molmoact2': true,
   'lerobot:vla_jepa': true,
   'lerobot:fastwam': true,
+  'lerobot:sh5_fastwam': true,
 };
 
 export const DEFAULT_REQUIRES_INSTRUCTION = false;

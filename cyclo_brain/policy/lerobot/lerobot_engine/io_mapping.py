@@ -47,7 +47,16 @@ class IoMappingMixin:
 
     def _init_robot(self, robot_type: str) -> None:
         """Create RobotClient + resolve camera / state mappings."""
-        self._robot = RobotClient(robot_type)
+        config = self._policy.config
+        self._act_tactile = (
+            'observation.tactile.right' in getattr(config, 'input_features', {})
+            and bool(getattr(config, 'tactile_expert_hidden_dim', None))
+        )
+        if self._act_tactile:
+            from .tactile_act_input import TactileActInput
+            self._robot = TactileActInput(robot_type, self._policy.config)
+        else:
+            self._robot = RobotClient(robot_type)
 
         # Cameras: only those that match a policy input key
         # ``observation.images.<cam>``. Cameras advertised by the robot
@@ -96,9 +105,11 @@ class IoMappingMixin:
         if self._has_mobile_state:
             modalities = sorted(set(modalities) | {"mobile"})
 
+        if self._act_tactile:
+            modalities = self._robot.policy_groups
         self._state_modalities = modalities
         self._action_keys = list(modalities)
-        if getattr(self._policy.config, "type", "") == "act":
+        if not self._act_tactile and getattr(self._policy.config, "type", "") == "act":
             self._configure_act_io(robot_type)
 
         # Block until at least one frame from each sensor lands. 10 s is

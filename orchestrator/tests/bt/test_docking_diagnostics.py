@@ -51,3 +51,53 @@ def test_history_is_bounded_and_artifacts_keep_frame_metadata(tmp_path):
     assert (folder/report['frames'][-1]['rectified_image']).exists()
     assert (folder/report['frames'][-1]['raw_image']).exists()
     assert (folder/report['frames'][-1]['overlay_image']).exists()
+
+
+def test_feedback_timeline_survives_interrupted_image_write(tmp_path, monkeypatch):
+    diagnostics = DockDiagnostics(12, DockConfig(), 'raw', tmp_path)
+    diagnostics.record({'feedback_error': 'TF delayed'}, np.zeros((4, 4), np.uint8))
+    monkeypatch.setattr('orchestrator.bt.docking.diagnostics.cv2.imwrite', lambda *args: False)
+    folder = tmp_path/'failed'
+    with pytest.raises(OSError):
+        diagnostics.write(folder, 'feedback lost', list(diagnostics.events), list(diagnostics.frames))
+    report = json.loads((folder/'report.json').read_text())
+    assert report['events'][0]['feedback_error'] == 'TF delayed'
+    assert report['frames'] == []
+
+
+def test_dock_output_is_bounded_and_copied_off_control_thread(tmp_path, monkeypatch):
+    import threading
+    from copy import deepcopy
+    from unittest.mock import Mock
+
+    diagnostics = DockDiagnostics(11, DockConfig(), 'raw', tmp_path)
+    entered, release = threading.Event(), threading.Event()
+    copy_threads = []
+
+    def copy_event(event):
+        copy_threads.append(threading.current_thread())
+        return deepcopy(event)
+
+    def preview(*args):
+        entered.set()
+        release.wait(timeout=2.)
+
+    monkeypatch.setattr('orchestrator.bt.docking.diagnostics.deepcopy', copy_event)
+    image = np.zeros((24, 32), np.uint8)
+    logger = Mock()
+    diagnostics.start(preview, logger)
+    try:
+        diagnostics.record({'detection': {'target_corners': []}, 'command': [], 'error': []},
+                           image, image)
+        assert entered.wait(timeout=1.)
+        for index in range(100):
+            diagnostics.record({'index': index})
+        assert len(diagnostics.pending) == diagnostics.pending.maxlen
+    finally:
+        release.set()
+        diagnostics.close()
+    logger.warning.assert_not_called()
+    assert not diagnostics.worker.is_alive()
+    assert all(thread is diagnostics.worker for thread in copy_threads)
+    assert diagnostics.events[-1]['index'] == 99
+    assert not np.shares_memory(diagnostics.frames[0][1], image)

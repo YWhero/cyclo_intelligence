@@ -18,7 +18,7 @@ class DockConfig:
 
     def __post_init__(self):
         bounds = {'distance': (.35, 2.), 'xy_tolerance': (.01, .15),
-                  'yaw_tolerance': (.02, .25), 'max_speed': (.01, .2),
+                  'yaw_tolerance': (0., .25), 'max_speed': (.01, .2),
                   'max_yaw_rate': (.02, .4), 'timeout': (5., 180.),
                   'lost_timeout': (.5, 10.), 'stable_seconds': (.3, 3.), 'min_speed': (0., .08), 'min_yaw_rate': (0., .15)}
         for key, (low, high) in bounds.items():

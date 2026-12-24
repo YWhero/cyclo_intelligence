@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import threading
 import time
+
+from .ttg_telemetry import TtgTelemetry
 from typing import Any
 
 from engine_process.protocol import (
@@ -42,12 +44,14 @@ class InferenceRequester:
         self._seq_id = 0
         self._lock = threading.Lock()
         self._get_action_in_flight = False
+        self.ttg = TtgTelemetry()
 
     def has_pending_get_action(self) -> bool:
         with self._lock:
             return self._get_action_in_flight
 
     def load_policy(self, request: Any, timeout_s: float | None = None) -> EngineCommandResponse:
+        self.ttg.configure(getattr(request, 'model_path', ''), getattr(request, 'inference_hz', 0))
         seq_id = self._next_seq_id()
         engine_request = EngineCommandRequest(
             command=CMD_LOAD_POLICY,
@@ -84,16 +88,20 @@ class InferenceRequester:
             seq_id=seq_id,
             task_instruction=task_instruction or "",
         )
+        generation = self.ttg.generation()
         try:
-            return self._call(
+            response = self._call(
                 request,
                 self._get_action_timeout_s if timeout_s is None else timeout_s,
             )
+            self.ttg.record(response, task_instruction or '', generation)
+            return response
         finally:
             with self._lock:
                 self._get_action_in_flight = False
 
     def unload_policy(self, timeout_s: float | None = None) -> EngineCommandResponse:
+        self.ttg.configure()
         seq_id = self._next_seq_id()
         request = EngineCommandRequest(command=CMD_UNLOAD_POLICY, seq_id=seq_id)
         return self._call(

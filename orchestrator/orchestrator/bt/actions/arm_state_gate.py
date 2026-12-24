@@ -16,8 +16,9 @@
 #
 # Author: Seongwoo Kim
 
-"""BT action gate for arm joint targets and optional gripper events."""
+"""Observe arm state or GR00T time-to-goal predictions for BT completion."""
 
+import json
 import math
 import time
 from typing import TYPE_CHECKING
@@ -174,10 +175,12 @@ class ArmStateGate(TimerPause, BaseAction):
 
     Optional gripper detection gates SUCCESS behind a closed-then-opened
     sequence per selected gripper. This node observes joint states and optional
-    hand-frame TF; it never publishes trajectory commands.
+    hand-frame TF or GR00T time-to-goal predictions. It never commands motion.
     """
 
     pause_timer_fields = ('_start_time',)
+    # Older missions must keep comparing frames until a seconds limit is saved.
+    legacy_ports = {'ttg_threshold_frames'}
 
     def __init__(
         self,
@@ -220,12 +223,15 @@ class ArmStateGate(TimerPause, BaseAction):
         distance_rule: str = 'within_tolerance',
         left_thumb_frame: str = 'finger_l_link4',
         right_thumb_frame: str = 'finger_r_link4',
+        ttg_threshold_frames: float | None = None,
+        ttg_threshold_sec: float = 1.0,
     ):
         super().__init__(node, name='ArmStateGate')
         self.condition_mode = str(condition_mode).strip().lower()
         self.arm_side = str(arm_side).strip().lower()
-        if self.condition_mode not in ('joint_pose', 'height_and_hand', 'height_only', *DISTANCE_MODES):
+        if self.condition_mode not in ('joint_pose', 'height_and_hand', 'height_only', 'ttg', *DISTANCE_MODES):
             raise ValueError('ArmStateGate: unknown condition_mode')
+        self.ttg_mode = self.condition_mode == 'ttg'
         self.distance_mode = self.condition_mode in DISTANCE_MODES
         self.height_mode = self.condition_mode in ('height_and_hand', 'height_only')
         if self.arm_side not in ('left', 'right', 'both'):
@@ -280,6 +286,21 @@ class ArmStateGate(TimerPause, BaseAction):
         self.require_work_visit = self.condition_mode == 'height_and_hand' and _coerce_bool(require_work_visit)
         self.work_height_max_m = float(work_height_max_m)
         self.hand_ranges = {}
+        self._ttg_sub = None
+        self._ttg_sample = None
+        self._ttg_after = None
+        self._ttg_last_stamp = None
+        if self.ttg_mode:
+            self._ttg_key = 'seconds' if ttg_threshold_frames is None else 'frames'
+            self._ttg_unit = 's' if self._ttg_key == 'seconds' else 'frames'
+            limit = ttg_threshold_sec if ttg_threshold_frames is None else ttg_threshold_frames
+            if isinstance(limit, bool) or not math.isfinite(float(limit)) or float(limit) < 0:
+                raise ValueError('ArmStateGate: TTG threshold must be finite and nonnegative')
+            self._ttg_limit = float(limit)
+            if not math.isfinite(self.timeout_sec) or self.timeout_sec < 0:
+                raise ValueError('ArmStateGate: timeout_sec must be finite and nonnegative')
+            if not math.isfinite(self.feedback_timeout_sec) or self.feedback_timeout_sec <= 0:
+                raise ValueError('ArmStateGate: feedback_timeout_sec must be positive and finite')
         if self.distance_mode:
             for label, value in [('distance_target_m', self.distance_target_m),
                                  ('distance_tolerance_m', self.distance_tolerance_m),
@@ -306,7 +327,8 @@ class ArmStateGate(TimerPause, BaseAction):
                 raise ValueError('ArmStateGate: work_height_max_m must be below height_min_m')
             if not math.isfinite(self.feedback_timeout_sec) or self.feedback_timeout_sec <= 0:
                 raise ValueError('ArmStateGate: feedback_timeout_sec must be positive and finite')
-        for side in (() if self.distance_mode or self.condition_mode == 'height_only' else self.sides):
+        self._needs_joints = self.condition_mode in ('joint_pose', 'height_and_hand')
+        for side in (self.sides if self._needs_joints else ()):
             names, target, lows, highs = {
                 'left': (left_hand_joints, left_hand_target_positions, left_hand_min_positions, left_hand_max_positions),
                 'right': (right_hand_joints, right_hand_target_positions, right_hand_min_positions, right_hand_max_positions),
@@ -364,8 +386,91 @@ class ArmStateGate(TimerPause, BaseAction):
         if self.joint_state_sub is not None:
             self.node.destroy_subscription(self.joint_state_sub)
             self.joint_state_sub = None
-        release_gate_tf(self.node)
+        if self._ttg_sub is not None:
+            self.node.destroy_subscription(self._ttg_sub)
+            self._ttg_sub = None
+        if not self.ttg_mode:
+            release_gate_tf(self.node)
 
+    def _clear_ttg(self):
+        self._ttg_sample = None
+        self._condition_since = None
+
+    def _ttg_callback(self, msg):
+        # TtgTelemetry timestamps the prediction in Unix seconds. Heartbeats
+        # repeat that stamp and cannot extend a hold or refresh a stale sample.
+        if self._ttg_after is None or getattr(self, '_paused_at', None) is not None:
+            return
+        try:
+            data = json.loads(msg.data)
+            # The publisher converts frames with the active policy rate. Never
+            # treat a frame count as seconds when the rate is unavailable.
+            value, stamp = data[self._ttg_key], data['timestamp']
+            if (data['available'] is not True
+                    or any(type(x) not in (int, float) or not math.isfinite(x) or x < 0
+                           for x in (value, stamp))
+                    or stamp < self._ttg_after
+                    or not 0 <= time.time() - stamp <= self.feedback_timeout_sec):
+                self._clear_ttg()
+                return
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            self._clear_ttg()
+            return
+
+        # Keep the watermark even if unavailable feedback breaks the hold.
+        if self._ttg_last_stamp is not None and stamp <= self._ttg_last_stamp:
+            return
+        self._ttg_last_stamp = stamp
+        instruction = data.get('instruction', '')
+        if not isinstance(instruction, str):
+            self._clear_ttg()
+            return
+        source = (data.get('model_path'), instruction.strip())
+        supervisor = getattr(self.node, 'inference_supervisor', None)
+        if supervisor is not None and supervisor.backend is not None:
+            if (supervisor.backend != 'groot' or not supervisor.running
+                    or source != (supervisor.model_path, supervisor.instruction.strip())):
+                self._clear_ttg()
+                return
+
+        if self._ttg_sample is not None:
+            _, previous, previous_source = self._ttg_sample
+            if source != previous_source or stamp - previous > self.feedback_timeout_sec:
+                self._condition_since = None
+        self._ttg_sample = (value, stamp, source)
+        if value > self._ttg_limit:
+            self._condition_since = None
+        elif self._condition_since is None:
+            self._condition_since = stamp
+
+    def _tick_ttg(self):
+        now = time.monotonic()
+        if self._ttg_sample is not None:
+            age = time.time() - self._ttg_sample[1]
+            if not 0 <= age <= self.feedback_timeout_sec:
+                self._clear_ttg()
+        reason = 'Waiting for a fresh GR00T prediction on /groot/ttg'
+        held = None
+        if self._ttg_sample is not None:
+            value, stamp, _ = self._ttg_sample
+            reason = (f'TTG {value:.4f} {self._ttg_unit}, '
+                      f'finish at ≤ {self._ttg_limit:g} {self._ttg_unit}')
+            if self._condition_since is not None:
+                held = stamp - self._condition_since
+                reason += f', held {held:.2f}/{self.hold_sec:g} s'
+        self._last_condition = reason
+        if self._timed_out():
+            self.log_error(f'Timeout: {reason}')
+            return NodeStatus.FAILURE
+        if self._delay_active(now):
+            return NodeStatus.RUNNING
+        if held is not None and held >= self.hold_sec:
+            self.log_info(reason)
+            return NodeStatus.SUCCESS
+        if now - self._last_progress_log >= 2:
+            self.log_info(reason)
+            self._last_progress_log = now
+        return NodeStatus.RUNNING
 
     def _joint_state_callback(self, msg):
         self.joint_state = msg
@@ -584,8 +689,7 @@ class ArmStateGate(TimerPause, BaseAction):
     def tick(self) -> NodeStatus:
         if self._terminal is not None:
             return self._terminal
-        if (self.joint_state_sub is None and not self.distance_mode
-                and self.condition_mode != 'height_only'):
+        if self.joint_state_sub is None and self._needs_joints:
             self.joint_state_sub = self.node.create_subscription(
                 JointState, '/joint_states', self._joint_state_callback, self._feedback_qos)
         result = self._tick()
@@ -599,10 +703,19 @@ class ArmStateGate(TimerPause, BaseAction):
             self._start_time = time.monotonic()
             if self.height_mode or self.distance_mode or self.hand_ranges:
                 self._start_ros_s = self.node.get_clock().now().nanoseconds * 1e-9
+            if self.ttg_mode:
+                from std_msgs.msg import String
+                self._ttg_after = time.time() + self.start_delay_sec
+                self._ttg_sub = self.node.create_subscription(
+                    String, '/groot/ttg', self._ttg_callback, self._feedback_qos)
+                self.log_info(f'Waiting for GR00T TTG ≤ {self._ttg_limit:g} {self._ttg_unit}')
+                return NodeStatus.RUNNING
             self._missing_joints_warned.clear()
             self.log_info(f'Waiting for {self.arm_side} {self.condition_mode} conditions')
             return NodeStatus.RUNNING
 
+        if self.ttg_mode:
+            return self._tick_ttg()
         if self.height_mode:
             return self._tick_height_and_hand()
         if self.distance_mode:
@@ -656,6 +769,9 @@ class ArmStateGate(TimerPause, BaseAction):
     def reset(self):
         self._close_feedback()
         self._terminal = None
+        self._ttg_after = None
+        self._ttg_last_stamp = None
+        self._ttg_sample = None
         super().reset()
         self._start_time = None
         self._start_ros_s = None
@@ -678,3 +794,11 @@ class ArmStateGate(TimerPause, BaseAction):
         super().pause()
         # A paused interval cannot count as continuously observed completion.
         self._condition_since = None
+
+    def resume(self):
+        was_paused = getattr(self, '_paused_at', None) is not None
+        super().resume()
+        if self.ttg_mode and was_paused and self._start_time is not None:
+            self._clear_ttg()
+            remaining = max(0.0, self._start_time + self.start_delay_sec - time.monotonic())
+            self._ttg_after = time.time() + remaining

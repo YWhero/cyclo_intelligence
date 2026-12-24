@@ -85,7 +85,6 @@ export default function buildWorkspaceChrome({
     handleStartMapping
   } = mapping;
   const {
-    designPanelRouteClosed,
     designPanelRouteSpots,
     missionRouteMode,
     handleCancelSpotRename,
@@ -94,7 +93,6 @@ export default function buildWorkspaceChrome({
     handleDeleteSpot,
     handleMissionRouteSpotClick,
     handleMoveRouteSpot,
-    handleOpenMissionRouteLoop,
     handleOpenWaypointBt,
     handleRemoveRouteSpot,
     handleRouteRepeatCountChange,
@@ -140,7 +138,6 @@ export default function buildWorkspaceChrome({
         busy,
         designDocumentReady,
         designPanelBehaviorNodes,
-        designPanelRouteClosed,
         designPanelRouteSpots,
         routeRepeatCount: missionMetadata?.route_repeat_count ?? 1,
         deliveryPlan: missionMetadata?.delivery_plan,
@@ -162,7 +159,6 @@ export default function buildWorkspaceChrome({
         onEditingSpotLabelChange: setEditingSpotLabel,
         onMissionRouteSpotClick: handleMissionRouteSpotClick,
         onMoveRouteSpot: handleMoveRouteSpot,
-        onOpenMissionRouteLoop: handleOpenMissionRouteLoop,
         onOpenWaypointBt: handleOpenWaypointBt,
         onRemoveRouteSpot: handleRemoveRouteSpot,
         onRouteRepeatCountChange: handleRouteRepeatCountChange,
@@ -185,6 +181,9 @@ export default function buildWorkspaceChrome({
         topicRows
       },
       run: {
+        onMessage: setMessage,
+        onPublishTeleop: publishTeleopCommand,
+        teleopDisabled: !!busy || runShutdownPending || missionRunnerActive || mappingRuntimeActive,
         mapName: missionMapLoaded && !runMapSnapshotInvalid ? runMapName : "",
         missionName: runMissionName,
         missionNames: runCatalog.names,

@@ -20,7 +20,6 @@ import clsx from 'clsx';
 import toast from 'react-hot-toast';
 import { MdRefresh } from 'react-icons/md';
 import { useRosServiceCaller } from '../hooks/useRosServiceCaller';
-import { RecordPhase, InferencePhase } from '../constants/taskPhases';
 import { selectRobotType } from '../features/tasks/taskSlice';
 import { setRobotTypeList, setIsFirstLoadTrue } from '../features/ui/uiSlice';
 
@@ -29,16 +28,6 @@ export default function RobotTypeSelector() {
 
   const robotTypeList = useSelector((state) => state.ui.robotTypeList);
   const robotType = useSelector((state) => state.tasks.robotType);
-  const recordPhase = useSelector(
-    (state) => state.tasks.recordStatus.recordPhase
-  );
-  const inferencePhase = useSelector(
-    (state) => state.tasks.inferenceStatus.inferencePhase
-  );
-  const taskInProgress =
-    recordPhase !== RecordPhase.READY ||
-    inferencePhase !== InferencePhase.READY;
-
   const { getRobotTypeList, setRobotType } = useRosServiceCaller();
 
   const [loading, setLoading] = useState(false);
@@ -73,14 +62,6 @@ export default function RobotTypeSelector() {
 
     if (!selectedRobotType) {
       toast.error('Please select a robot type');
-      return;
-    }
-
-    // Prevent changing robot type while either flow is in progress
-    if (taskInProgress) {
-      toast.error('Cannot change robot type while task is in progress', {
-        duration: 4000,
-      });
       return;
     }
 
@@ -199,22 +180,13 @@ export default function RobotTypeSelector() {
         </div>
       )}
 
-      {taskInProgress && (
-        <div className="text-sm text-orange-600 bg-orange-100 px-3 py-2 rounded-md text-center mb-4">
-          <strong>⚠️ Task in progress</strong>
-          <div className="text-xs mt-1">
-            record={recordPhase} inference={inferencePhase} — robot type cannot be changed during task execution
-          </div>
-        </div>
-      )}
-
       <label className={classLabel}>Select Robot Type:</label>
 
       <select
         className={classSelect}
         value={selectedRobotType}
         onChange={(e) => setSelectedRobotType(e.target.value)}
-        disabled={fetching || loading || taskInProgress}
+        disabled={fetching || loading}
       >
         <option value="" disabled>
           Choose a robot type...
@@ -229,7 +201,7 @@ export default function RobotTypeSelector() {
       <button
         className={classButton}
         onClick={handleSetRobotType}
-        disabled={loading || fetching || !selectedRobotType || taskInProgress}
+        disabled={loading || fetching || !selectedRobotType}
       >
         {loading ? 'Setting...' : 'Set Robot Type'}
       </button>
@@ -237,7 +209,7 @@ export default function RobotTypeSelector() {
       <button
         className={classRefreshButton}
         onClick={fetchRobotTypes}
-        disabled={fetching || loading || taskInProgress}
+        disabled={fetching || loading}
       >
         <div className="flex items-center justify-center gap-2">
           <MdRefresh size={16} className={fetching ? 'animate-spin' : ''} />

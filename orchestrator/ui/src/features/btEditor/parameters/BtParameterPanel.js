@@ -19,7 +19,7 @@ import PoseLibrary from '../../../components/bt/PoseLibrary';
 import { JOINT_SELECTOR_NODE_TYPES } from './jointParams';
 import { MdClose } from 'react-icons/md';
 import FileBrowserModal from '../../../components/FileBrowserModal';
-import { DEFAULT_PATHS } from '../../../constants/paths';
+import { DEFAULT_PATHS, SSD_MODEL_SHORTCUT } from '../../../constants/paths';
 import { isFieldDisabled, HELP_TEXT } from './parameterPolicy';
 import useBtParameterDraft from './useBtParameterDraft';
 import BtParameterInput from './BtParameterInput';
@@ -144,6 +144,7 @@ export default function BtParameterPanel({ nodes, selectedNodeId, onParamChange,
         initialPath={policyBrowserPath}
         defaultPath={policyBrowserPath}
         homePath={DEFAULT_PATHS.POLICY_CHECKPOINTS_PATH}
+        shortcuts={[SSD_MODEL_SHORTCUT]}
         variant={variant}
       />
     </div>

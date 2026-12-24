@@ -2,10 +2,12 @@ import { configureStore } from '@reduxjs/toolkit';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Provider } from 'react-redux';
 import InferencePosePanel from './InferencePosePanel';
-import { InferencePoseClient, POSE_GROUPS } from '../utils/inferencePoseControl';
+import useCycleHome from '../hooks/useCycleHome';
+import { InferencePoseClient, POSE_GROUPS, poseGroupsForRobot } from '../utils/inferencePoseControl';
 import taskReducer, { setInferenceStatus, setRecordStatus } from '../features/tasks/taskSlice';
 import { InferencePhase, RecordPhase } from '../constants/taskPhases';
 
+jest.mock('../hooks/useCycleHome', () => ({ __esModule: true, default: jest.fn() }));
 let mockRos;
 jest.mock('../utils/rosConnectionManager', () => ({ url: 'ws://test', getCurrentConnection: () => mockRos }));
 jest.mock('../utils/inferencePoseControl', () => ({
@@ -23,6 +25,7 @@ const makeClient = (ros) => ({
   }),
 });
 beforeEach(() => {
+  useCycleHome.mockReturnValue({ status: { status: 'idle' }, error: '', busy: false, start: jest.fn(), cancel: jest.fn() });
   jest.useFakeTimers(); mockRos = { isConnected: true }; client = makeClient(mockRos);
   InferencePoseClient.mockImplementation(() => client);
 });
@@ -98,4 +101,24 @@ test('keeps the movement lock across a disconnected and replaced ROS connection'
   expect(client.moving).toEqual(pending);
   expect(onBusyChange).toHaveBeenLastCalledWith(true);
   expect(client.command).not.toHaveBeenCalled();
+});
+
+test('SH5 exposes recorded Task905/943 poses and separate arm/hand utilities', () => {
+  setup({ robotType: 'ffw_sh5_rev1' });
+  expect(screen.getByRole('button', { name: 'Task905 start pose' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Task943 start pose' }));
+  expect(useCycleHome().start).toHaveBeenCalledWith('ffw_sh5_rev1', 'Task943');
+  expect(screen.getByLabelText('Left hand preset')).toBeInTheDocument();
+  expect(screen.getByLabelText('Right hand preset')).toBeInTheDocument();
+  expect(screen.getByLabelText('Left arm target').textContent.split(',')).toHaveLength(7);
+});
+
+test('SH5 groups use seven arm joints and twenty hand joints without SG2 grippers', () => {
+  const groups = poseGroupsForRobot('ffw_sh5_rev1');
+  expect(groups.left.joints).toHaveLength(7);
+  expect(groups.hand_right.joints).toHaveLength(20);
+  expect(Object.values(groups).flatMap(group => group.joints).some(joint => joint.startsWith('gripper_'))).toBe(false);
+  const msg = { name: groups.left.joints, position: Array(7).fill(.1) };
+  const { groupPositions } = require('../utils/inferencePoseControl');
+  expect(groupPositions(msg, 'left', groups)).toEqual(Array(7).fill(.1));
 });

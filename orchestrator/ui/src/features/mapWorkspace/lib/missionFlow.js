@@ -135,7 +135,7 @@ export function serializeMissionFlow(nodes, edges) {
   };
 }
 
-export function orderedSpotIdsFromMissionFlow(spots, nodes, edges, { includeClosingTarget = false } = {}) {
+export function orderedSpotIdsFromMissionFlow(spots, nodes, edges) {
   const spotById = new Map(spots.map((spot) => [spot.id, spot]));
   const validEdges = edges.filter((edge) => (
     spotById.has(edge.source) && spotById.has(edge.target)
@@ -148,9 +148,7 @@ export function orderedSpotIdsFromMissionFlow(spots, nodes, edges, { includeClos
       edge.routeStep === index && (index === 0 || ordered[index - 1].target === edge.source)
     ));
     if (continuous) {
-      const ids = [ordered[0].source, ...ordered.map((edge) => edge.target)];
-      if (!includeClosingTarget && ids.length > 2 && ids[0] === ids[ids.length - 1]) ids.pop();
-      return ids;
+      return [ordered[0].source, ...ordered.map((edge) => edge.target)];
     }
   }
   // A single waypoint needs no connecting edge (e.g. ObservationMode).
@@ -196,23 +194,16 @@ export function orderedSpotIdsFromMissionFlow(spots, nodes, edges, { includeClos
     visitedEdges.add(edgeKey);
     currentId = nextEdge.target;
     if (currentId === startId) {
-      if (includeClosingTarget) orderedIds.push(currentId);
+      orderedIds.push(currentId);
       break;
     }
   }
   return orderedIds;
 }
 
-export function orderedSpotsFromMissionFlow(spots, nodes, edges) {
-  const spotById = new Map(spots.map((spot) => [spot.id, spot]));
-  return orderedSpotIdsFromMissionFlow(spots, nodes, edges)
-    .map((id) => spotById.get(id))
-    .filter(Boolean);
-}
-
 export function missionStepSpotsFromMissionFlow(spots, nodes, edges) {
   const spotById = new Map(spots.map((spot) => [spot.id, spot]));
-  return orderedSpotIdsFromMissionFlow(spots, nodes, edges, { includeClosingTarget: true })
+  return orderedSpotIdsFromMissionFlow(spots, nodes, edges)
     .map((id) => spotById.get(id))
     .filter(Boolean);
 }

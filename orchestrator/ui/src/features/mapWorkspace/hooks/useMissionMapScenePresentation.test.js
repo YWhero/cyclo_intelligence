@@ -153,18 +153,17 @@ test("keeps Design and Run projection and route selectors independent", () => {
 });
 
 test.each([
-  [false, true, "design", 1, true],
-  [false, false, "design", 0, false],
-  [true, true, "run", 1, true],
-  [true, false, "run", 0, false],
+  [false, true, "design", 1],
+  [false, false, "design", 0],
+  [true, true, "run", 1],
+  [true, false, "run", 0],
 ])("derives late route presentation for run=%s ready=%s", (
-  runSessionActive, designDocumentReady, renderedId, panelCount, panelClosed,
+  runSessionActive, designDocumentReady, renderedId, panelCount,
 ) => {
   const designRouteView = {
     ...emptyRoute,
     id: "design",
     treeSpots: [{ id: "design-spot" }],
-    closed: true,
   };
   const runRouteView = { ...emptyRoute, id: "run" };
   const result = deriveMissionRoutePresentation({
@@ -175,7 +174,6 @@ test.each([
   });
   expect(result.renderedRouteView.id).toBe(renderedId);
   expect(result.designPanelRouteSpots).toHaveLength(panelCount);
-  expect(result.designPanelRouteClosed).toBe(panelClosed);
 });
 
 test.each([

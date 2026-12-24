@@ -1,0 +1,9 @@
+#!/command/with-contenv bash
+set -e
+export PYTHONUNBUFFERED=1
+export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-30}
+export OMP_NUM_THREADS=3
+export OPENBLAS_NUM_THREADS=3
+export TQDM_DISABLE=1
+export PYTHONPATH="/app:/policy_runtime:${ZENOH_SDK_PATH:-/zenoh_sdk}:${ROBOT_CLIENT_SDK_PATH:-/robot_client_sdk}"
+exec python3 -m lerobot_engine.target_tracker_service

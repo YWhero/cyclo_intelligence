@@ -138,6 +138,25 @@ string message
 # Message Definitions (msg)
 # ============================================================
 
+# robotis_interfaces tactile wire contract (matches the installed AD messages).
+# Keep definitions here, like the service definitions above, so policy startup
+# needs neither a ROS installation nor an online clone of robotis_interfaces.
+HAND_PRESSURES_DEF = """\
+std_msgs/Header header
+string hand_name
+TactileSensor[] sensors
+"""
+
+HAND_PRESSURES_DEPENDENCIES = {
+    "builtin_interfaces/msg/Time": "int32 sec\nuint32 nanosec\n",
+    "std_msgs/msg/Header": "builtin_interfaces/Time stamp\nstring frame_id\n",
+    "robotis_interfaces/msg/TactileSensor": """\
+string sensor_name
+string[9] pressure_names
+uint8[9] pressure_values
+""",
+}
+
 # --- TrainingProgress (interfaces/msg/TrainingProgress.msg) ---
 TRAINING_PROGRESS_DEF = """\
 int32 step

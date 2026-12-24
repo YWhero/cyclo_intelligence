@@ -380,6 +380,23 @@ def test_navigation_save_map_cli_does_not_forward_launch_args(monkeypatch):
     }
 
 
+@pytest.mark.parametrize("action", ["up", "restart"])
+def test_navigation_start_ensures_log_consumer_ready(monkeypatch, action):
+    commands = []
+    monkeypatch.setattr(navigation, "_exec", lambda command: (commands.append(command) or (0, "ready")))
+
+    assert navigation._s6_command("ai_worker_navigation", action) == "ready"
+
+    script = commands[0][-1]
+    logger_start = "/command/s6-svc -wU -T 5000 -u /run/service/ai_worker_navigation-log"
+    logger_dependencies = '"$S6_RC" -u change ai_worker_navigation-log || exit $?'
+    assert logger_dependencies in script
+    assert logger_start in script
+    assert script.index(logger_dependencies) < script.index(logger_start)
+    assert script.index(logger_start) < script.rindex('"$S6_RC" -u change ai_worker_navigation')
+    assert "|| exit $?" in script
+
+
 def test_navigation_start_clears_stale_runtime_before_up(monkeypatch):
     events = []
 
@@ -3167,8 +3184,8 @@ def test_trt_status_reports_stale_oom_build_from_log(tmp_path):
 def test_compose_uses_repo_local_workspace_mounts():
     compose = (REPO_ROOT / "docker" / "docker-compose.yml").read_text()
 
-    assert "CYCLO_WORKSPACE_DIR" not in compose
-    assert "CYCLO_HUGGINGFACE_DIR" not in compose
+    assert "${CYCLO_WORKSPACE_DIR:-./workspace}:/workspace" in compose
+    assert "${CYCLO_HUGGINGFACE_DIR:-./huggingface}:/root/.cache/huggingface" in compose
     assert compose.count("./workspace:/workspace") == 3
     assert compose.count("./huggingface:/root/.cache/huggingface") == 5  # Cyclo, LeRobot, GR00T, Qwen, SAM2
 
@@ -3297,13 +3314,13 @@ def test_backend_status_model_exposes_stale_image_status():
     assert status.image_status == "stale"
 
 
-def _backend_lifecycle_client(*, image_present=False, pull_error=""):
+def _backend_lifecycle_client(*, image_present=False, pull_error="", backend="groot"):
     state = {
         "image_present": image_present,
         "pull_error": pull_error,
         "pull_calls": [],
     }
-    spec = _BACKENDS["groot"]
+    spec = _BACKENDS[backend]
 
     class FakeImages:
         def get(self, image):
@@ -4151,3 +4168,112 @@ def test_bt_readiness_closes_with_supervisor_lifespan(monkeypatch):
 
     asyncio.run(exercise_lifespan())
     assert closed == [True]
+
+
+def test_vitacformer_requires_shared_runtime_and_tactile_definitions():
+    spec = _BACKENDS["vitacformer"]
+    assert spec["container"] == "vitacformer_server"
+    assert spec["image"] == f"robotis/vitacformer-zenoh:1.0.0-{app._BACKEND_ARCH}"
+    required = app._REQUIRED_BACKEND_MOUNTS["vitacformer"]
+    assert _missing_required_mounts("vitacformer", _container_with_mounts(*required)) == []
+    # Reject the former image-only experimental deployment as stale.
+    missing = _missing_required_mounts(
+        "vitacformer", _container_with_mounts("/workspace", "/orchestrator_config")
+    )
+    assert "/policy_runtime" in missing
+    assert "/app/vitacformer_engine" in missing
+    assert "/zenoh_sdk/messages" in missing
+
+
+def test_vitacformer_builds_when_release_image_is_unpublished(monkeypatch):
+    client, state = _backend_lifecycle_client(
+        backend="vitacformer",
+        image_present=False,
+        pull_error="registry unavailable",
+    )
+    commands = []
+
+    async def fake_run(*cmd, **kwargs):
+        commands.append((cmd, kwargs))
+        if cmd[-2:] == ("build", "vitacformer"):
+            state["image_present"] = True
+            return SimpleNamespace(rc=0, stdout="image built", stderr="")
+        return SimpleNamespace(rc=0, stdout="container started", stderr="")
+
+    monkeypatch.setattr(app, "_docker_client", lambda: client)
+    _patch_backend_compose(monkeypatch, fake_run)
+
+    result = asyncio.run(app._ensure_backend_running(
+        "vitacformer",
+        _BACKENDS["vitacformer"],
+        auto_provision=True,
+    ))
+
+    assert result.ok is True
+    assert "using local build after registry pull failed" in result.message
+    assert [command[0][-2:] for command in commands] == [
+        ("build", "vitacformer"),
+        ("--no-build", "vitacformer"),
+    ]
+    assert commands[0][1]["timeout"] == app._BACKEND_BUILD_TIMEOUT_SEC
+    assert commands[1][1]["timeout"] == 60.0
+
+
+@pytest.mark.parametrize("code", [1, 124, 137])
+def test_nomotion_accepts_response_before_middleware_shutdown_failure(monkeypatch, code):
+    output = ("requester: making request: std_srvs.srv.Empty_Request()\n\n"
+              "response:\nstd_srvs.srv.Empty_Response()\n\n"
+              "ERROR Error closing session: close operation timed out!")
+    monkeypatch.setattr(navigation, "_exec", lambda *a, **kw: (code, output))
+    assert navigation.request_nomotion_update().message == "No-motion AMCL update requested"
+
+
+@pytest.mark.parametrize("output", ["", "requester: making request: std_srvs.srv.Empty_Request()", "Error closing session"])
+def test_nomotion_rejects_failure_without_service_response(monkeypatch, output):
+    monkeypatch.setattr(navigation, "_exec", lambda *a, **kw: (124, output))
+    with pytest.raises(navigation.HTTPException) as exc:
+        navigation.request_nomotion_update()
+    assert exc.value.status_code == 503
+
+
+def test_initial_pose_accepts_confirmed_publish_before_teardown_timeout(monkeypatch):
+    message = "Published initial pose to /initialpose (1.000, 2.000, yaw=0.000, subscribers=1, nomotion_update=requested:3)"
+    monkeypatch.setattr(navigation, "_exec", lambda *a, **kw: (124, message + "\nError closing session"))
+    assert navigation._publish_initial_pose(navigation.InitialPoseRequest(x=1, y=2, yaw=0)) == message
+
+
+def test_initial_pose_rejects_timeout_without_publish_confirmation(monkeypatch):
+    monkeypatch.setattr(navigation, "_exec", lambda *a, **kw: (124, "No AMCL subscriber found on /initialpose"))
+    with pytest.raises(navigation.HTTPException) as exc:
+        navigation._publish_initial_pose(navigation.InitialPoseRequest(x=1, y=2, yaw=0))
+    assert exc.value.status_code == 503
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+@pytest.mark.parametrize("code", [1, 124, 137])
+@pytest.mark.parametrize("status", ["SUCCEEDED", "ABORTED", "CANCELED"])
+def test_navigation_terminal_result_survives_teardown_failure(monkeypatch, multiple, code, status):
+    output = ("Goal accepted with ID: abc\nResult: error_code: 0\n"
+              f"Goal finished with status: {status}\n"
+              "\x1b[31mERROR\x1b[0m Error closing session: close operation timed out!")
+    monkeypatch.setattr(navigation, "_exec", lambda *a, **kw: (code, output))
+    def unexpected_cancel():
+        pytest.fail("A terminal goal must not trigger cancel-all")
+    monkeypatch.setattr(navigation, "_cancel_all_navigate_goals", unexpected_cancel)
+    monkeypatch.setattr(navigation, "_cancel_all_navigate_through_poses_goals", unexpected_cancel)
+    result = (navigation.send_goals_and_wait(_navigate_through_poses_request()) if multiple
+              else navigation.send_goal_and_wait(_navigate_goal_request()))
+    assert result.status == status
+    assert result.ok == (status == "SUCCEEDED")
+    assert "\x1b" not in result.message
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_navigation_teardown_error_without_result_is_not_success(monkeypatch, multiple):
+    monkeypatch.setattr(navigation, "_exec", lambda *a, **kw: (1, "Goal accepted with ID: abc\nError closing session"))
+    with pytest.raises(navigation.HTTPException) as exc:
+        if multiple:
+            navigation.send_goals_and_wait(_navigate_through_poses_request())
+        else:
+            navigation.send_goal_and_wait(_navigate_goal_request())
+    assert exc.value.status_code == 503

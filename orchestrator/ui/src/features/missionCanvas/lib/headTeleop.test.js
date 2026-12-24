@@ -54,11 +54,13 @@ test.each([0, 1])("higher priority %s holds the current position before releasin
   expect(client.active).toBe(false);
   expect(client.activate()).toBe(true);
 });
-test("rejects the actual 1022 out-of-range posture and malformed state", () => {
+test("accepts out-of-range feedback for activation but rejects malformed state", () => {
   ready(); state([0.926524, 0.004602]);
-  expect(client.blocker()).toMatch(/Pitch outside/);
-  expect(client.activate()).toBe(false);
+  expect(client.blocker()).toBe("");
+  expect(client.activate()).toBe(true);
+  expect(client.moveTo([0.93, 0], 1, "outside")).toBe(false);
   state([0.5, NaN]); expect(client.positions).toBeNull();
+  expect(client.activate()).toBe(false);
   expect(headPositions({ name: [...HEAD_JOINTS, HEAD_JOINTS[0]], position: [0, 0, 0] })).toBeNull();
   expect(client.publisher.publish).not.toHaveBeenCalled();
 });
@@ -157,4 +159,22 @@ test("an interrupt cancels Max motion with a current-position hold", () => {
   expect(client.active).toBe(false);
   expect(client.direction).toBeNull();
   expect(client.publisher.publish.mock.calls.at(-1)[0].points[0].positions).toEqual([0.5, 0]);
+});
+
+
+test("Max Down targets inside measured SH5 pitch and completes on feedback", () => {
+  ready(); state([0.8467573949, -0.0122718463]);
+  expect(client.activate()).toBe(true);
+  expect(client.moveMax("down")).toBe(true);
+  const target = client.publisher.publish.mock.calls.at(-1)[0].points[1].positions;
+  expect(target[0]).toBeCloseTo(0.68);
+  expect(target[0]).toBeLessThan(0.8467573949);
+  time = client.motionExpectedEnd;
+  client.controllerAt = time;
+  state([0.68, -0.0122718463]); client.tick();
+  expect(client.direction).toBeNull();
+  expect(client.failure).toBe("");
+  expect(target[1]).toBeCloseTo(-0.0122718463);
+  state([0.871, 0]);
+  expect(client.blocker()).toBe("");
 });

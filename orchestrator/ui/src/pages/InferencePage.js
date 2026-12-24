@@ -26,8 +26,13 @@ import {
 import InferenceControlPanel from '../components/InferenceControlPanel';
 import HeartbeatStatus from '../components/HeartbeatStatus';
 import InlineSystemStatus from '../components/InlineSystemStatus';
+import GrootAttentionPreview from '../components/GrootAttentionPreview';
 import ImageGrid from '../components/ImageGrid';
+import TargetConditionedTargetPanel from '../components/TargetConditionedTargetPanel';
+import { isTargetConditionedACT } from '../utils/targetConditioned';
+import { InferencePhase } from '../constants/taskPhases';
 import RobotViewer3D from '../components/RobotViewer3D';
+import CatdControl from '../components/CatdControl';
 import InferencePanel from '../components/InferencePanel';
 import InferenceGripperPanel from '../components/InferenceGripperPanel';
 import InferencePosePanel from '../components/InferencePosePanel';
@@ -48,10 +53,12 @@ export default function InferencePage({ isActive = true }) {
   const robotType = useSelector((state) => state.tasks.robotType);
   const joystickMode = useSelector((state) => state.tasks.joystickMode);
   const taskInfo = useSelector(selectInferenceTaskInfo, shallowEqual);
+  const inferencePhase = useSelector(state => state.tasks.inferenceStatus.inferencePhase);
 
   const [isRightPanelCollapsed, setIsRightPanelCollapsed] = useState(false);
   const [show3DViewer, setShow3DViewer] = useState(true);
   const [rightPanelTab, setRightPanelTab] = useState('settings');
+  const [homeBusy, setHomeBusy] = useState(false);
   const [gripperBusy, setGripperBusy] = useState(false);
   const [poseBusy, setPoseBusy] = useState(false);
   const [daggerBusy, setDaggerBusy] = useState(false);
@@ -171,6 +178,9 @@ export default function InferencePage({ isActive = true }) {
     'whitespace-nowrap'
   );
 
+  const showAttention = isActive && taskInfo.serviceType === 'groot';
+  const monitorSize = clsx('h-[85%] min-w-0 aspect-[4/3]', showAttention && 'flex-1');
+
   const classHeartbeatStatus = clsx('absolute', 'top-[4.5rem]', 'left-5', 'z-10');
 
   return (
@@ -193,16 +203,19 @@ export default function InferencePage({ isActive = true }) {
               )}
               <InlineSystemStatus />
               <div className="flex-grow" />
-              <InferenceControlPanel manualControlBusy={gripperBusy || poseBusy || daggerBusy} />
+              <InferenceControlPanel manualControlBusy={gripperBusy || poseBusy || daggerBusy} onHomeBusyChange={setHomeBusy} />
             </div>
             <div className={classHeartbeatStatus}>
               <HeartbeatStatus />
             </div>
             <ImageGrid isActive={isActive} />
+            {taskInfo.serviceType === 'lerobot' && isTargetConditionedACT(taskInfo.policyPath)
+              && <TargetConditionedTargetPanel isActive={isActive}
+                running={[InferencePhase.LOADING, InferencePhase.INFERENCING, InferencePhase.SYNCING].includes(inferencePhase)} />}
           </div>
           <div className="flex-[4] min-h-[120px] flex flex-row items-center justify-center mx-1 gap-2 h-full relative">
             {show3DViewer && (
-              <div className="h-[85%] rounded-2xl overflow-hidden relative" style={{ aspectRatio: '4/3' }}>
+              <div className={clsx(monitorSize, 'rounded-2xl overflow-hidden relative')}>
                 <RobotViewer3D
                   mode="live"
                   showSourceSelector
@@ -210,9 +223,14 @@ export default function InferencePage({ isActive = true }) {
                 />
               </div>
             )}
-            <div className="h-[85%]" style={{ aspectRatio: '4/3' }}>
+            <div className={monitorSize}>
               <RecordTopicMonitor />
             </div>
+            {showAttention && (
+              <div className={monitorSize}>
+                <GrootAttentionPreview key={taskInfo.policyPath} running={inferencePhase === InferencePhase.INFERENCING} />
+              </div>
+            )}
             <button
               onClick={() => setShow3DViewer(!show3DViewer)}
               className={clsx(
@@ -270,19 +288,20 @@ export default function InferencePage({ isActive = true }) {
             </div>
             <div id="inference-settings-panel" role="tabpanel" aria-labelledby="inference-settings-tab"
               hidden={rightPanelTab !== 'settings'} className="w-full min-h-0 overflow-y-auto">
+              {robotType === 'ffw_sh5_rev1' && <CatdControl active={isActive && rightPanelTab === 'settings'} />}
               <InferencePanel />
             </div>
             <div id="inference-gripper-panel" role="tabpanel" aria-labelledby="inference-gripper-tab"
               hidden={rightPanelTab !== 'gripper'} className="w-full min-h-0 overflow-y-auto">
-              <InferenceGripperPanel isActive={isActive && rightPanelTab === 'gripper'} externalBusy={poseBusy || daggerBusy} onBusyChange={setGripperBusy} />
+              <InferenceGripperPanel isActive={isActive && rightPanelTab === 'gripper'} externalBusy={poseBusy || daggerBusy || homeBusy} onBusyChange={setGripperBusy} />
             </div>
             <div id="inference-pose-panel" role="tabpanel" aria-labelledby="inference-pose-tab"
               hidden={rightPanelTab !== 'pose'} className="w-full min-h-0 overflow-y-auto">
-              <InferencePosePanel isActive={isActive && rightPanelTab === 'pose'} externalBusy={gripperBusy || daggerBusy} onBusyChange={setPoseBusy} />
+              <InferencePosePanel isActive={isActive && rightPanelTab === 'pose'} externalBusy={gripperBusy || daggerBusy || homeBusy} onBusyChange={setPoseBusy} />
             </div>
             <div id="inference-dagger-panel" role="tabpanel" aria-labelledby="inference-dagger-tab"
               hidden={rightPanelTab !== 'dagger'} className="w-full min-h-0 overflow-y-auto">
-              <InferenceDaggerPanel isActive={isActive} externalBusy={gripperBusy || poseBusy} onBusyChange={setDaggerBusy} />
+              <InferenceDaggerPanel isActive={isActive} externalBusy={gripperBusy || poseBusy || homeBusy} onBusyChange={setDaggerBusy} />
             </div>
           </div>
         </div>

@@ -3,9 +3,32 @@ import { useNavigationRosTopic } from '../../../hooks/useNavigationRosTopic';
 import { useRosServiceCaller } from '../../../hooks/useRosServiceCaller';
 import BtParameterInput from './BtParameterInput';
 import { ARM_GATE_DISTANCE_MODES, armStateGateParams, captureJointTargets, defaultGraspJoints, heightGateProblem, distanceGateProblem,
-  makeArmGateReference, parseArmGateReference } from './armStateGateConfig';
+  makeArmGateReference, parseArmGateReference, ttgGateProblem } from './armStateGateConfig';
 
 const bool = (value) => value === true || value === 'true';
+
+function TtgReading({ message, maxAge }) {
+  let sample;
+  try { sample = JSON.parse(message || 'null'); } catch { /* Ignore malformed telemetry. */ }
+  const stamp = sample?.timestamp;
+  const expires = (stamp + Number(maxAge)) * 1000;
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    const remaining = expires - Date.now();
+    if (!(remaining > 0 && remaining < 2147483647)) return undefined;
+    const timer = setTimeout(() => refresh((v) => v + 1), remaining + 1);
+    return () => clearTimeout(timer);
+  }, [expires]);
+  let text = 'Waiting for a GR00T TTG prediction…';
+  if (sample?.available === true && Number.isFinite(sample.seconds) && sample.seconds >= 0
+      && Number.isFinite(stamp)) {
+    const now = Date.now();
+    text = stamp * 1000 <= now && now <= expires
+      ? `Current TTG: ${sample.seconds.toFixed(3)} s`
+      : 'TTG prediction is stale';
+  }
+  return <p role="status" className="text-sm font-medium text-[var(--mc-text)]">{text}</p>;
+}
 
 function DistanceCapture({ params: p, onChange }) {
   const { callService } = useRosServiceCaller();
@@ -42,6 +65,7 @@ function DistanceCapture({ params: p, onChange }) {
 
 export default function ArmStateGateFields({ params, onChange, robotType, commitTargetJointSelection }) {
   const p = armStateGateParams(params, robotType);
+  const ttgMode = p.condition_mode === 'ttg';
   const heightOnly = p.condition_mode === 'height_only';
   const heightMode = heightOnly || p.condition_mode === 'height_and_hand';
   const distanceMode = ARM_GATE_DISTANCE_MODES.includes(p.condition_mode);
@@ -60,11 +84,14 @@ export default function ArmStateGateFields({ params, onChange, robotType, commit
       if (current !== stored) onChange(key, current);
     }
   }, [heightMode, p.condition_mode, leftFrame, rightFrame, storedLeftFrame, storedRightFrame, onChange]);
-  const { topicData } = useNavigationRosTopic(distanceMode || heightOnly ? null : '/joint_states', {
-    staleMs: 1000, throttleMs: 100,
+  const { topicData } = useNavigationRosTopic(ttgMode ? '/groot/ttg' : distanceMode || heightOnly ? null : '/joint_states', {
+    staleMs: ttgMode ? 0 : 1000, throttleMs: 100,
   });
   const change = (key, value) => {
     onChange(key, value);
+    if (key === 'condition_mode' && value === 'ttg' && Number(p.feedback_timeout_sec) === 1) {
+      onChange('feedback_timeout_sec', '3');
+    }
     if (key === 'condition_mode' && value !== 'joint_pose' && Number(p.hold_sec) === 0) {
       onChange('hold_sec', '0.5');
     }
@@ -136,11 +163,11 @@ export default function ArmStateGateFields({ params, onChange, robotType, commit
       setCaptureError('');
     } catch (error) { setCaptureError(error.message); }
   };
-  const problem = heightGateProblem(p) || distanceGateProblem(p);
+  const problem = ttgGateProblem(p) || heightGateProblem(p) || distanceGateProblem(p);
   return (
     <div className="space-y-3" data-testid="arm-state-gate-fields">
       {field('condition_mode', 'Condition')}
-      {!distanceMode && field('arm_side', 'Observe arms')}
+      {!ttgMode && !distanceMode && field('arm_side', 'Observe arms')}
       <div className="flex gap-2 text-xs text-[var(--mc-text)]">
           <button type="button" onClick={() => fileInput.current?.click()}
             className="px-2 py-1 rounded border border-[var(--mc-border-strong)]">Load completion reference</button>
@@ -150,7 +177,14 @@ export default function ArmStateGateFields({ params, onChange, robotType, commit
             className="hidden" onChange={loadReference} />
       </div>
       {field('start_delay_sec', 'Start checking after (s)', 'Time from entering this block before completion is checked. The hold timer starts after this delay.')}
-      {distanceMode ? <>
+      {ttgMode ? <>
+        <TtgReading message={topicData?.data?.data} maxAge={p.feedback_timeout_sec} />
+        {params.ttg_threshold_frames != null && params.ttg_threshold_sec == null && (
+          <p role="alert">Legacy limit of {params.ttg_threshold_frames} frames is active. Divide by the original inference Hz to enter seconds.</p>
+        )}
+        {field('ttg_threshold_sec', 'GR00T TTG ≤ (s)', 'Finish when predicted time to goal stays at or below this many seconds. Add SendCommand STOP next to stop inference.')}
+        {field('feedback_timeout_sec', 'Maximum prediction age (s)', 'Missing or stale /groot/ttg predictions reset the hold. A positive hold requires multiple predictions.')}
+      </> : distanceMode ? <>
         <p className="text-xs text-[var(--mc-text-subtle)]">{p.condition_mode === 'hand_mount_distance'
           ? '3D straight-line distance between the left and right hand mounting-frame origins.'
           : '3D straight-line distance between the last thumb motor axes (joint4 origins), not the skin fingertips.'}</p>
@@ -191,7 +225,7 @@ export default function ArmStateGateFields({ params, onChange, robotType, commit
           {field('gripper_closed_value')}{field('gripper_open_value')}{field('gripper_threshold')}
         </details>
       </>}
-      {!distanceMode && !heightOnly && <>
+      {!ttgMode && !distanceMode && !heightOnly && <>
       {sides.map((side) => targetFields(side, 'hand'))}
       {field('hand_threshold', 'Hand tolerance ± (rad)', 'Example: target 0.60 ± 0.25 accepts 0.35–0.85 rad. This changes detection only, not motor control.')}
       <p className="text-xs text-[var(--mc-text-subtle)]">{heightMode

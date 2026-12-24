@@ -1,6 +1,6 @@
 # cyclo_intelligence — Docker Compose
 #
-# Two services:
+# Runtime and policy services:
 #   cyclo_intelligence   main image (PLAN §4.5) — orchestrator +
 #                         cyclo_data + UI + nginx + s6-agent. Always
 #                         started first.
@@ -92,6 +92,7 @@ services:
       - /dev:/dev
       - /dev/shm:/dev/shm
       - ./workspace:/workspace
+      - /mnt/ssd/models:/mnt/ssd/models:ro
       # Robot config bundle (schema + per-robot yaml) for the supervisor's
       # capability checks — the same mount the policy containers use.
       - ../shared/shared/robot_configs:/orchestrator_config:ro
@@ -195,9 +196,10 @@ services:
     volumes:
       - /dev:/dev
       - /dev/shm:/dev/shm
-      - ./workspace:/workspace
+      - ${CYCLO_WORKSPACE_DIR:-./workspace}:/workspace
+      - /mnt/ssd/models:/mnt/ssd/models:ro
       # User-visible LeRobot models live under /workspace/model/lerobot.
-      - ./huggingface:/root/.cache/huggingface
+      - ${CYCLO_HUGGINGFACE_DIR:-./huggingface}:/root/.cache/huggingface
       # Live-edit SDKs (mounted read-only so the container can't mutate
       # the host tree accidentally).
       - ../cyclo_brain/sdk/zenoh_ros2_sdk:/zenoh_sdk:ro
@@ -209,7 +211,8 @@ services:
       # bundles from the image intact.
       - ../cyclo_brain/policy/common/s6-services/main-runtime:/etc/s6-overlay/s6-rc.d/main-runtime:ro
       - ../cyclo_brain/policy/common/s6-services/engine-process:/etc/s6-overlay/s6-rc.d/engine-process:ro
-      - ../cyclo_brain/policy/common/s6-services/user/contents.d:/etc/s6-overlay/s6-rc.d/user/contents.d:ro
+      - ../cyclo_brain/policy/lerobot/s6-services/user/contents.d:/etc/s6-overlay/s6-rc.d/user/contents.d:ro
+      - ../cyclo_brain/policy/lerobot/s6-services/target-tracker:/etc/s6-overlay/s6-rc.d/target-tracker:ro
       # Per-policy engine — implements InferenceEngine (load_policy +
       # get_action_chunk + cleanup). The only directory unique to this
       # backend; bind-mounted so we can iterate on inference logic
@@ -256,14 +259,84 @@ services:
               capabilities: [gpu]
 
   # ============================================================
+  # Dedicated SH5 ViTacFormer policy container.
+  # Uses the same shared runtime and SDK mounts as LeRobot and GR00T.
+  # ============================================================
+  vitacformer:
+    container_name: vitacformer_server
+    image: robotis/vitacformer-zenoh:1.0.0-${ARCH:-arm64}
+    build:
+      context: ../cyclo_brain/policy
+      dockerfile: vitacformer/Dockerfile.${ARCH:-arm64}
+      network: host
+
+    cap_add:
+      - SYS_NICE
+    ulimits:
+      rtprio: 99
+      rttime: -1
+      memlock: 8428281856
+
+    network_mode: host
+    ipc: host
+
+    environment:
+      - LOAD_POLICY_TIMEOUT_S=${LOAD_POLICY_TIMEOUT_S:-7200}
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      - PYTHONUNBUFFERED=1
+      - POSTPROCESS_ACTIONS=false
+      - ACTION_ALIGNMENT_MODE=none
+      - VITACFORMER_EXECUTION_HORIZON=50
+      - REFILL_MARGIN_S=0.10
+
+    volumes:
+      - /dev:/dev
+      - /dev/shm:/dev/shm
+      - ${CYCLO_WORKSPACE_DIR:-./workspace}:/workspace
+      - /mnt/ssd/models:/mnt/ssd/models:ro
+      - ${CYCLO_HUGGINGFACE_DIR:-./huggingface}:/root/.cache/huggingface
+      - ../cyclo_brain/sdk/zenoh_ros2_sdk:/zenoh_sdk:ro
+      - ../cyclo_brain/sdk/robot_client:/robot_client_sdk:ro
+      - ../cyclo_brain/sdk/action_chunk_processing:/action_chunk_processing_sdk:ro
+      - ../cyclo_brain/policy/common/runtime:/policy_runtime:ro
+      - ../cyclo_brain/policy/common/s6-services/main-runtime:/etc/s6-overlay/s6-rc.d/main-runtime:ro
+      - ../cyclo_brain/policy/common/s6-services/engine-process:/etc/s6-overlay/s6-rc.d/engine-process:ro
+      - ../cyclo_brain/policy/common/s6-services/user/contents.d:/etc/s6-overlay/s6-rc.d/user/contents.d:ro
+      - ../cyclo_brain/policy/vitacformer/vitacformer_engine:/app/vitacformer_engine:ro
+      # Ship SH5 message definitions without modifying the SDK submodule.
+      - ../cyclo_brain/policy/vitacformer/messages:/zenoh_sdk/messages:ro
+      # Standard ROS definitions are pinned in the image; no host cache needed.
+      - ../shared/shared/robot_configs:/orchestrator_config:ro
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+
+    restart: "no"
+    runtime: nvidia
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "S6_SVSTAT=$$(ls /package/admin/s6-*/command/s6-svstat 2>/dev/null | head -1); [ -n \"$$S6_SVSTAT\" ] && \"$$S6_SVSTAT\" /run/service/main-runtime | grep -q '^up ' && \"$$S6_SVSTAT\" /run/service/engine-process | grep -q '^up '",
+        ]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              capabilities: [gpu]
+
+  # ============================================================
   # GR00T N1.7 two-process policy container.
   # Mirrors lerobot's s6-overlay layout (main-runtime + engine-process).
   # Pulled / started on demand by the UI
   # via supervisor_api (PLAN §4.8).
   # ============================================================
   groot:
-    # Validate shared N1.7 sources; execution mode is selected by each LOAD.
-    entrypoint: ["/bin/sh", "/app/model-preflight.sh"]
     container_name: groot_server
     image: robotis/groot-zenoh:1.3.5-${ARCH:-arm64}
     build:
@@ -304,111 +377,23 @@ services:
       - PYTHONUNBUFFERED=1
 
     volumes:
+      # Use the pinned fork with the image-provided CUDA virtual environment.
       - type: bind
-        source: ../cyclo_brain/policy/groot/scripts/model-preflight.sh
-        target: /app/model-preflight.sh
+        source: ../cyclo_brain/policy/groot/Isaac-GR00T/gr00t
+        target: /gr00t/gr00t
         read_only: true
         bind:
           create_host_path: false
       - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/configs/data/embodiment_configs.py
-        target: /gr00t/gr00t/configs/data/embodiment_configs.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/configs/model/gr00t_n1d7.py
-        target: /gr00t/gr00t/configs/model/gr00t_n1d7.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/data/interfaces.py
-        target: /gr00t/gr00t/data/interfaces.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/data/state_action/state_action_processor.py
-        target: /gr00t/gr00t/data/state_action/state_action_processor.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/data/types.py
-        target: /gr00t/gr00t/data/types.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/model/gr00t_n1d7/gr00t_n1d7.py
-        target: /gr00t/gr00t/model/gr00t_n1d7/gr00t_n1d7.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/model/gr00t_n1d7/image_augmentations.py
-        target: /gr00t/gr00t/model/gr00t_n1d7/image_augmentations.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/model/gr00t_n1d7/processing_gr00t_n1d7.py
-        target: /gr00t/gr00t/model/gr00t_n1d7/processing_gr00t_n1d7.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/model/modules/attn_supervision.py
-        target: /gr00t/gr00t/model/modules/attn_supervision.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/model/modules/dit.py
-        target: /gr00t/gr00t/model/modules/dit.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/model/modules/embodiment_conditioned_mlp.py
-        target: /gr00t/gr00t/model/modules/embodiment_conditioned_mlp.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/model/modules/qwen3_backbone.py
-        target: /gr00t/gr00t/model/modules/qwen3_backbone.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/model/modules/vision_overlay.py
-        target: /gr00t/gr00t/model/modules/vision_overlay.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides/gr00t/policy/gr00t_policy.py
-        target: /gr00t/gr00t/policy/gr00t_policy.py
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/model_overrides
-        target: /app/model_overrides
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: ../cyclo_brain/policy/groot/scripts/verify_model_overlay.py
-        target: /app/verify_model_overlay.py
+        source: ../cyclo_brain/policy/groot/Isaac-GR00T/scripts
+        target: /gr00t/scripts
         read_only: true
         bind:
           create_host_path: false
       - /dev:/dev
       - /dev/shm:/dev/shm
       - ${CYCLO_WORKSPACE_DIR:-./workspace}:/workspace
+      - /mnt/ssd/models:/mnt/ssd/models:ro
       - ${CYCLO_HUGGINGFACE_DIR:-./huggingface}:/root/.cache/huggingface
       # User-visible GR00T models live under /workspace/model/groot.
       # Live-edit SDKs (mounted read-only so the container can't mutate
@@ -529,4 +514,62 @@ services:
           devices:
             - driver: nvidia
               device_ids: ["${SAM2_GPU_DEVICE:-0}"]
+              capabilities: [gpu]
+
+  # RHO SH5: source and checkpoint are pinned to the published training run.
+  rho:
+    profiles: [inference]
+    container_name: rho_server
+    image: robotis/rho-zenoh:1.0.0-arm64
+    healthcheck:
+      test: ["CMD-SHELL", "/command/s6-svstat /run/service/main-runtime | grep -q ^up && /command/s6-svstat /run/service/engine-process | grep -q ^up"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    build:
+      context: ../cyclo_brain/policy
+      dockerfile: rho/Dockerfile.arm64
+      network: host
+    network_mode: host
+    ipc: host
+    runtime: nvidia
+    restart: "no"
+    cap_add: [SYS_NICE]
+    ulimits:
+      rtprio: 99
+      memlock: -1
+    environment:
+      POLICY_BACKEND: rho
+      POLICY_ENGINE_MODULE: rho_engine
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-30}
+      RMW_IMPLEMENTATION: rmw_zenoh_cpp
+      INFERENCE_HZ: 30
+      CONTROL_HZ: 100
+      RHO_EXECUTION_HORIZON: 25
+      TARGET_CHUNK_SIZE: none
+      GET_ACTION_TIMEOUT_S: 120
+      HF_ENDPOINT: https://huggingface.co
+      HF_HUB_DISABLE_XET: 1
+      PYTHONPATH: /app:/rho:/policy_runtime:/zenoh_sdk:/robot_client_sdk:/action_chunk_processing_sdk
+    volumes:
+      - /mnt/ssd/rho:/rho:ro
+      - /mnt/ssd/models:/mnt/ssd/models:ro
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/workspace:/workspace
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/huggingface:/root/.cache/huggingface
+      - ../cyclo_brain/policy/rho/rho_engine:/app/rho_engine:ro
+      - ../cyclo_brain/policy/common/runtime:/policy_runtime:ro
+      - ../cyclo_brain/sdk/zenoh_ros2_sdk:/zenoh_sdk:ro
+      - ../cyclo_brain/sdk/robot_client:/robot_client_sdk:ro
+      - ../cyclo_brain/sdk/action_chunk_processing:/action_chunk_processing_sdk:ro
+      - ../shared/shared/robot_configs:/orchestrator_config:ro
+      - ../cyclo_brain/policy/vitacformer/messages:/zenoh_sdk/messages:ro
+      - ../cyclo_brain/policy/common/s6-services/engine-process:/etc/s6-overlay/s6-rc.d/engine-process:ro
+      - ../cyclo_brain/policy/common/s6-services/main-runtime:/etc/s6-overlay/s6-rc.d/main-runtime:ro
+      - /dev/shm:/dev/shm
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
               capabilities: [gpu]

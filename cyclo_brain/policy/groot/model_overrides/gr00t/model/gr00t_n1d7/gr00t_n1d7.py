@@ -69,6 +69,9 @@ class Gr00tN1d7ActionHead(nn.Module):
             hidden_dim=self.hidden_size,
             output_dim=self.input_embedding_dim,
         )
+        self.tactile_encoder = None
+        if config.use_tactile:
+            self.enable_tactile(config)
         self.action_encoder = MultiEmbodimentActionEncoder(
             action_dim=self.action_dim,
             hidden_size=self.input_embedding_dim,
@@ -80,6 +83,11 @@ class Gr00tN1d7ActionHead(nn.Module):
             hidden_dim=self.hidden_size,
             output_dim=self.action_dim,
         )
+
+        self.ttg_token = None
+        self.ttg_decoder = None
+        if config.use_ttg:
+            self.enable_ttg(config)
 
         self.vlln = (
             nn.LayerNorm(config.backbone_embedding_dim) if config.use_vlln else nn.Identity()
@@ -118,6 +126,81 @@ class Gr00tN1d7ActionHead(nn.Module):
             config.tune_projector, config.tune_diffusion_model, config.tune_vlln
         )
 
+    def enable_ttg(self, config):
+        """One learned query, decoded from the second-stage action expert.
+
+        TTG labels are supervision only: never embedded in the input sequence.
+        """
+        if config.ttg_scale <= 0 or config.ttg_loss_weight < 0 or config.ttg_huber_beta <= 0:
+            raise ValueError("Invalid TTG scale, loss weight or Huber beta")
+        reference = next(self.state_encoder.parameters())
+        self.ttg_token = nn.Parameter(
+            torch.empty(
+                1, 1, self.input_embedding_dim, device=reference.device, dtype=reference.dtype
+            )
+        )
+        nn.init.normal_(self.ttg_token, std=0.02)
+        self.ttg_decoder = nn.Sequential(
+            nn.LayerNorm(self.hidden_size), nn.Linear(self.hidden_size, 1)
+        ).to(reference)
+        self.ttg_token.requires_grad_(config.tune_projector)
+        self.ttg_decoder.requires_grad_(config.tune_projector)
+        for key in ("use_ttg", "ttg_scale", "ttg_loss_weight", "ttg_huber_beta"):
+            setattr(self.config, key, getattr(config, key))
+
+    def _join_expert_tokens(self, state_features, action_features, use_ttg):
+        tokens = (state_features, action_features)
+        if use_ttg:
+            query = self.ttg_token.to(state_features).expand(state_features.shape[0], -1, -1)
+            tokens = (query, *tokens)
+        return torch.cat(tokens, dim=1)
+
+    def enable_tactile(self, config):
+        """Attach touch to existing adapters, including after base weight loading."""
+        from gr00t.model.modules.tactile_encoders import build_tactile_encoder
+
+        if not config.tactile_state_keys or len(set(config.tactile_state_keys)) != len(
+            config.tactile_state_keys
+        ):
+            raise ValueError("tactile_state_keys must contain unique ordered state keys")
+        if not 0 < config.tactile_embed_dim < self.config.max_state_dim:
+            raise ValueError("tactile_embed_dim must leave room for joint state")
+        encoder = build_tactile_encoder(
+            config.tactile_encoder, config.tactile_embed_dim, config.tactile_input_shape
+        )
+        reference = next(self.state_encoder.parameters())
+        self.tactile_encoder = encoder.to(device=reference.device, dtype=reference.dtype)
+        self.tactile_encoder.requires_grad_(config.tune_projector)
+        for key in (
+            "use_tactile",
+            "tactile_encoder",
+            "tactile_embed_dim",
+            "tactile_state_keys",
+            "tactile_input_shape",
+        ):
+            setattr(self.config, key, getattr(config, key))
+
+
+    def _encode_state(self, action_input):
+        state = action_input.state
+        if state.shape[1:] != (self.config.state_history_length, self.config.max_state_dim):
+            raise ValueError("State shape must match state_history_length and max_state_dim")
+        if self.tactile_encoder is not None:
+            tactile = action_input.get("tactile")
+            expected = (*state.shape[:2], *self.config.tactile_input_shape)
+            if tactile is None or tuple(tactile.shape) != expected:
+                raise ValueError(f"tactile must have shape {expected}")
+            latent = self.tactile_encoder(tactile)
+            if latent.shape != (*state.shape[:2], self.config.tactile_embed_dim):
+                raise ValueError("Tactile encoder output does not match tactile_embed_dim")
+            # The processor reserves these trailing slots; keep joint slots and
+            # pretrained CategorySpecificMLP weights intact.
+            state = torch.cat((state[..., : -self.config.tactile_embed_dim], latent), dim=-1)
+        elif "tactile" in action_input:
+            raise ValueError("Received tactile input for a model without tactile enabled")
+        return self.state_encoder(state.reshape(state.shape[0], 1, -1), action_input.embodiment_id)
+
+
     def set_trainable_parameters(
         self, tune_projector: bool, tune_diffusion_model: bool, tune_vlln: bool
     ):
@@ -127,7 +210,12 @@ class Gr00tN1d7ActionHead(nn.Module):
         for p in self.parameters():
             p.requires_grad = True
         if not tune_projector:
+            if self.ttg_token is not None:
+                self.ttg_token.requires_grad_(False)
+                self.ttg_decoder.requires_grad_(False)
             self.state_encoder.requires_grad_(False)
+            if self.tactile_encoder is not None:
+                self.tactile_encoder.requires_grad_(False)
             self.action_encoder.requires_grad_(False)
             self.action_decoder.requires_grad_(False)
             if self.config.add_pos_embed:
@@ -157,6 +245,8 @@ class Gr00tN1d7ActionHead(nn.Module):
         if self.training:
             if not self.tune_projector:
                 self.state_encoder.eval()
+                if self.tactile_encoder is not None:
+                    self.tactile_encoder.eval()
                 self.action_encoder.eval()
                 self.action_decoder.eval()
                 if self.config.add_pos_embed:
@@ -209,12 +299,7 @@ class Gr00tN1d7ActionHead(nn.Module):
         # Get embodiment ID.
         embodiment_id = action_input.embodiment_id
 
-        # Handle state history
-        assert action_input.state.shape[1] == self.config.state_history_length
-        action_input.state = action_input.state.view(action_input.state.shape[0], 1, -1)
-
-        # Embed state.
-        state_features = self.state_encoder(action_input.state, embodiment_id)
+        state_features = self._encode_state(action_input)
 
         # Dropout state features (training only): zero out dropped states.
         if self.training and self.state_dropout_prob > 0:
@@ -245,7 +330,7 @@ class Gr00tN1d7ActionHead(nn.Module):
             action_features = action_features + pos_embs
 
         # Join vision, language, state and action embedding along sequence dimension.
-        sa_embs = torch.cat((state_features, action_features), dim=1)
+        sa_embs = self._join_expert_tokens(state_features, action_features, self.config.use_ttg)
         vl_attn_mask = backbone_output.backbone_attention_mask
 
         if self.config.use_alternate_vl_dit:
@@ -277,7 +362,29 @@ class Gr00tN1d7ActionHead(nn.Module):
         action_loss = F.mse_loss(pred_actions, velocity, reduction="none") * action_mask
         loss = action_loss.sum() / (action_mask.sum() + 1e-6)
 
+        extras = {}
+        if self.config.use_ttg:
+            target = action_input.get("time_to_goal")
+            if target is None or target.shape != (actions.shape[0], 1):
+                raise ValueError("TTG training requires time_to_goal with shape [B, 1]")
+            if not torch.isfinite(target).all() or (target < 0).any():
+                raise ValueError("TTG targets must be finite nonnegative remaining frame counts")
+            prediction = self.ttg_decoder(model_output[:, 0]).float()
+            ttg_loss = F.smooth_l1_loss(
+                prediction, target.float() / self.config.ttg_scale, beta=self.config.ttg_huber_beta
+            )
+            extras = {
+                "ttg_loss": ttg_loss,
+                "action_loss_scalar": loss.detach(),
+                "ttg_mae_frames": (prediction.detach() * self.config.ttg_scale - target)
+                .abs()
+                .mean(),
+                "ttg_pred": (prediction * self.config.ttg_scale).clamp_min(0),
+            }
+            loss = loss + self.config.ttg_loss_weight * ttg_loss
+
         return {
+            **extras,
             "loss": loss,
             "action_loss": action_loss,
             "action_mask": action_mask,
@@ -308,17 +415,7 @@ class Gr00tN1d7ActionHead(nn.Module):
 
         # Get vision and language embeddings.
         vl_embeds = backbone_output.backbone_features
-        embodiment_id = action_input.embodiment_id
-
-        # Handle state history: if we have fewer timesteps than expected, repeat to fill
-        state = action_input.state
-        current_T = state.shape[1]
-        assert current_T == self.config.state_history_length, "current_T != state_history_length"
-        # Reshape state from [B, state_history_length, max_state_dim] to [B, 1, state_history_length * max_state_dim]
-        state = state.view(state.shape[0], 1, -1)
-
-        # Embed state.
-        state_features = self.state_encoder(state, embodiment_id)
+        state_features = self._encode_state(action_input)
 
         return BatchFeature(data={"backbone_features": vl_embeds, "state_features": state_features})
 
@@ -352,6 +449,9 @@ class Gr00tN1d7ActionHead(nn.Module):
             device=device,
         )
 
+        use_ttg = (options or {}).get("use_ttg", self.config.use_ttg)
+        if use_ttg and not self.config.use_ttg:
+            raise ValueError("use_ttg requires a checkpoint trained with TTG")
         dt = 1.0 / self.num_inference_timesteps
         vel_strength = torch.ones_like(actions)
 
@@ -410,7 +510,7 @@ class Gr00tN1d7ActionHead(nn.Module):
                 action_features = action_features + pos_embs
 
             # Join vision, language, state and action embedding along sequence dimension.
-            sa_embs = torch.cat((state_features, action_features), dim=1)
+            sa_embs = self._join_expert_tokens(state_features, action_features, use_ttg)
 
             # Run model forward.
             if self.config.use_alternate_vl_dit:
@@ -436,6 +536,15 @@ class Gr00tN1d7ActionHead(nn.Module):
 
         return BatchFeature(
             data={
+                **(
+                    {
+                        "ttg_pred": (
+                            self.ttg_decoder(model_output[:, 0]).float() * self.config.ttg_scale
+                        ).clamp_min(0)
+                    }
+                    if use_ttg
+                    else {}
+                ),
                 "action_pred": actions,
                 "backbone_features": vl_embeds,
                 "state_features": state_features,

@@ -36,10 +36,10 @@ test("explicit activation, focus-scoped keyboard jog, release and blur stop", ()
   fireEvent(window, new Event("blur")); expect(client.deactivate).toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Lift up" })).toBeDisabled();
 });
-test("shows the blocker and never activates an unsafe lift", () => {
-  client.reason = "Lift outside safe range — recover the joint before teleop";
+test("shows the blocker and waits for fresh lift feedback", () => {
+  client.reason = "Waiting for fresh lift joint states";
   render(<LiftTeleopPanel />);
-  expect(screen.getByRole("status")).toHaveTextContent("Lift outside safe range");
+  expect(screen.getByRole("status")).toHaveTextContent("Waiting for fresh lift joint states");
   fireEvent.click(screen.getByRole("button", { name: "Activate lift" }));
   expect(client.activate).not.toHaveBeenCalled();
 });
@@ -62,20 +62,24 @@ test("operation lock and hidden tab deactivate", () => {
   expect(screen.getByRole("button", { name: "Activate lift" })).toBeDisabled();
 });
 
-test("Max is one click, hides Stop, and locks Deactivate until arrival", () => {
+test.each(["up", "down"])("Max %s exposes Stop and unlocks controls after stopping", (direction) => {
   const moving = jest.fn();
   render(<LiftTeleopPanel onMovingChange={moving} />);
   expect(screen.queryByRole("button", { name: "Stop lift" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Activate lift" }));
-  fireEvent.click(screen.getByRole("button", { name: "Max Up" }));
+  fireEvent.click(screen.getByRole("button", { name: direction === "up" ? "Max Up" : "Max Down" }));
   expect(client.moveMax).toHaveBeenCalledTimes(1);
-  expect(client.moveMax).toHaveBeenCalledWith("up");
+  expect(client.moveMax).toHaveBeenCalledWith(direction);
   expect(screen.getByRole("button", { name: "Deactivate lift" })).toBeDisabled();
   expect(moving).toHaveBeenLastCalledWith(true);
   fireEvent.click(screen.getByRole("button", { name: "Deactivate lift" }));
   expect(client.deactivate).not.toHaveBeenCalled();
-  client.direction = null;
-  act(() => jest.advanceTimersByTime(100));
+  const stop = screen.getByRole("button", { name: "Stop lift" });
+  expect(stop).toBeEnabled();
+  fireEvent.click(stop);
+  expect(client.stop).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("button", { name: "Stop lift" })).not.toBeInTheDocument();
+  expect(client.active).toBe(true);
   expect(screen.getByRole("button", { name: "Deactivate lift" })).toBeEnabled();
   expect(moving).toHaveBeenLastCalledWith(false);
 });

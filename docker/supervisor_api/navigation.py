@@ -372,14 +372,24 @@ def _s6_command(
         '[ -z "$S6_RC" ] && S6_RC=$(command -v s6-rc 2>/dev/null); '
         '[ -n "$S6_RC" ] || { echo "s6-rc not found"; exit 127; }; '
     )
+    # s6-rc's cached state can still say the log consumer is up after a
+    # direct supervisor stop. A full log pipe then blocks the launcher or
+    # Nav2 itself, even though the producer is reported as running.
+    logger_service = shlex.quote(f"{service}-log")
+    logger_path = shlex.quote(f"/run/service/{service}-log")
+    ensure_logger = (
+        f'if [ -d {logger_path} ]; then '
+        f'"$S6_RC" -u change {logger_service} || exit $?; '
+        f'/command/s6-svc -wU -T 5000 -u {logger_path} || exit $?; fi; '
+    )
     if action == "up":
-        body = f'"$S6_RC" -u change {service}'
+        body = ensure_logger + f'"$S6_RC" -u change {service}'
     elif action == "down":
         body = f'"$S6_RC" -d change {service}'
     else:
         body = (
             f'"$S6_RC" -d change {service}; '
-            f'sleep 1; "$S6_RC" -u change {service}'
+            f'sleep 1; {ensure_logger}"$S6_RC" -u change {service}'
         )
     for attempt in range(retries + 1):
         code, output = _exec(["sh", "-lc", control + body])
@@ -875,18 +885,11 @@ def _save_map_with_cli(map_name: str) -> str:
 
 
 def _start_localization_process(map_name: str) -> str:
-    code, clock = _exec(
-        ["bash", "-c", "bash /etc/s6-overlay/s6-rc.d/ai_worker_navigation/run --resolve-clock"],
-        environment=_ros_exec_environment(),
-    )
-    clock = (clock or "").strip()
-    if code != 0 or clock not in ("true", "false"):
-        raise HTTPException(503, f"Robot clock unavailable: {clock}")
     map_path = MAPS_DIR / f"{map_name}.yaml"
     ros_command = (
         _ros_shell_prefix()
         + "exec ros2 launch nav2_bringup localization_launch.py "
-        + f"use_sim_time:={clock} "
+        + f"use_sim_time:=false "
         + f"map:={shlex.quote(str(map_path))} "
         + f"params_file:={shlex.quote(NAVIGATION_PARAMS_FILE)}"
     )
@@ -1078,13 +1081,15 @@ if nomotion_client.wait_for_service(timeout_sec=2.0):
 else:
     print("No AMCL /request_nomotion_update service found")
 
-node.destroy_node()
-rclpy.shutdown()
+# Record completion before middleware teardown, which can time out on Zenoh.
 print(
     f"Published initial pose to /initialpose "
     f"({{payload['x']:.3f}}, {{payload['y']:.3f}}, yaw={{payload['yaw']:.3f}}, "
-    f"subscribers={{subscriber_count}}, nomotion_update={{nomotion_update}})"
+    f"subscribers={{subscriber_count}}, nomotion_update={{nomotion_update}})",
+    flush=True,
 )
+node.destroy_node()
+rclpy.shutdown()
 """
     timeout_seconds = max(
         12,
@@ -1096,14 +1101,18 @@ print(
     )
     command = (
         _ros_shell_prefix()
-        + f"timeout {timeout_seconds}s python3 -c "
+        + f"timeout --kill-after=2s {timeout_seconds}s python3 -c "
         + shlex.quote(script)
     )
     code, output = _exec(
         ["bash", "--noprofile", "--norc", "-c", command],
         environment=_ros_exec_environment(),
     )
-    if code != 0:
+    published = any(
+        line.startswith("Published initial pose to /initialpose (")
+        for line in _strip_ansi(output or "").splitlines()
+    )
+    if code != 0 and not published:
         raise HTTPException(503, output or "Initial pose publish failed")
     return _initial_pose_success_message(output)
 
@@ -1111,7 +1120,7 @@ print(
 def _request_nomotion_update() -> str:
     command = (
         _ros_shell_prefix()
-        + "timeout 8s ros2 service call "
+        + "timeout --kill-after=2s 8s ros2 service call "
         + "/request_nomotion_update std_srvs/srv/Empty "
         + shlex.quote("{}")
     )
@@ -1119,6 +1128,14 @@ def _request_nomotion_update() -> str:
         ["bash", "--noprofile", "--norc", "-c", command],
         environment=_ros_exec_environment(),
     )
+    # A completed service response remains valid if Zenoh teardown later fails.
+    # Do not treat a request log or middleware warning alone as confirmation.
+    responded = re.search(
+        r"(?m)^response:\s*\nstd_srvs\.srv\.Empty_Response\(\)\s*$",
+        _strip_ansi(output or ""),
+    )
+    if responded:
+        return "No-motion AMCL update requested"
     if code != 0:
         raise HTTPException(503, output or "No-motion AMCL update failed")
     return output or "No-motion AMCL update requested"
@@ -1376,6 +1393,12 @@ def send_goal_and_wait(request: NavigateGoalRequest):
         _navigate_goal_command(payload, NAVIGATE_GOAL_RESULT_TIMEOUT_SECONDS),
         environment=_ros_exec_environment(),
     )
+    # Nav2's terminal result is authoritative; CLI middleware teardown may
+    # fail (or time out) after that result has already been received.
+    output = _strip_ansi(output or "")
+    status = _navigate_terminal_status(output)
+    if status in {"SUCCEEDED", "ABORTED", "CANCELED", "REJECTED"}:
+        return NavigateGoalResult(ok=status == "SUCCEEDED", status=status, message=output)
     if code == 124:
         if "Goal accepted" in output:
             _cancel_all_navigate_goals()
@@ -1386,9 +1409,6 @@ def send_goal_and_wait(request: NavigateGoalRequest):
             )
         raise HTTPException(503, output or "NavigateToPose action server timed out")
 
-    status = _navigate_terminal_status(output)
-    if status == "REJECTED":
-        return NavigateGoalResult(ok=False, status=status, message=output)
     if code != 0:
         raise HTTPException(503, output or "NavigateToPose goal failed")
     return NavigateGoalResult(
@@ -1406,6 +1426,12 @@ def send_goals_and_wait(request: NavigateThroughPosesRequest):
         _navigate_through_poses_command(payload, timeout_seconds),
         environment=_ros_exec_environment(),
     )
+    # Nav2's terminal result is authoritative; CLI middleware teardown may
+    # fail (or time out) after that result has already been received.
+    output = _strip_ansi(output or "")
+    status = _navigate_terminal_status(output)
+    if status in {"SUCCEEDED", "ABORTED", "CANCELED", "REJECTED"}:
+        return NavigateGoalResult(ok=status == "SUCCEEDED", status=status, message=output)
     if code == 124:
         if "Goal accepted" in output:
             _cancel_all_navigate_through_poses_goals()
@@ -1419,9 +1445,6 @@ def send_goals_and_wait(request: NavigateThroughPosesRequest):
             output or "NavigateThroughPoses action server timed out",
         )
 
-    status = _navigate_terminal_status(output)
-    if status == "REJECTED":
-        return NavigateGoalResult(ok=False, status=status, message=output)
     if code != 0:
         raise HTTPException(
             503,

@@ -140,13 +140,19 @@ export function useWaypointLayers({
       const routeLine = makeMissionRouteLine(routePoints, waypointPalette.idle, waypointScale);
       if (routeLine) layers.add(routeLine);
     }
+    const visitsPerSpot = new Map();
     missionRouteOrder.forEach(({
       id,
       order
     }) => {
       const spot = spotById.get(id);
       const badge = makeMissionRouteBadge(spot, order, id === selectedMissionRouteSourceId, waypointScale, waypointPalette);
-      if (badge) layers.add(badge);
+      if (!badge) return;
+      // Lay out repeated visit numbers side by side in screen space.
+      const visitIndex = visitsPerSpot.get(id) || 0;
+      badge.center.x += visitIndex;
+      visitsPerSpot.set(id, visitIndex + 1);
+      layers.add(badge);
     });
     addRouteOverlay(layers, missionRouteOverlay, waypointScale, markerPalette, {
       marker: (spot, ...args) => makeSpotMarker(spot, ...args, (navigationDestination?.scope !== "mission") || (spot.id !== navigationDestination?.id)),

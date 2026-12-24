@@ -24,7 +24,6 @@ export default function DesignStageSidebar({
   busy,
   designDocumentReady,
   designPanelBehaviorNodes,
-  designPanelRouteClosed,
   designPanelRouteSpots,
   routeRepeatCount = 1,
   deliveryPlan,
@@ -47,7 +46,6 @@ export default function DesignStageSidebar({
   onEditingSpotLabelChange,
   onMissionRouteSpotClick,
   onMoveRouteSpot,
-  onOpenMissionRouteLoop,
   onOpenWaypointBt,
   onRemoveRouteSpot,
   onRouteRepeatCountChange,
@@ -142,10 +140,6 @@ export default function DesignStageSidebar({
         </div>
       </div>
 
-      {/* Mission Route — LIST ONLY (Edit/Clear moved to the map HUD) */}
-      {/* Route-edit mode is signalled by the card itself (accent border +
-          title dot) instead of a third header chip, so the header stays
-          one clean row: title · closed-loop chip · Clear Route. */}
       <div
         className="min-h-0 overflow-hidden"
         aria-label={missionRouteMode ? "Mission Route (editing on map)" : "Mission Route"}
@@ -164,10 +158,6 @@ export default function DesignStageSidebar({
                 onClick={() => setPlanOpen(true)} aria-label="Open Plan"
                 className="h-7 px-2.5 text-[11px] font-semibold disabled:opacity-45"
                 style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: deliveryPlan?.enabled ? "var(--mc-accent-soft)" : "var(--mc-surface)", color: "var(--mc-text)" }}>Plan{deliveryPlan?.enabled ? " ●" : ""}</button>
-              {designPanelRouteClosed && <span className="text-[10.5px] font-mono px-2 py-1" style={{ borderRadius: 6, backgroundColor: "color-mix(in srgb, var(--mc-success) 14%, transparent)", color: "var(--mc-success)" }}>closed loop</span>}
-              {/* Only while a route exists — map clicks can only ADD
-                  edges, so this is the sole way to discard a route (or a
-                  closed loop) without deleting waypoints. */}
               {missionRouteMode && designDocumentReady && missionFlowEdges.length > 0 && (
                 <button
                   type="button"
@@ -224,13 +214,12 @@ export default function DesignStageSidebar({
               {designPanelRouteSpots.map((spot, index) => {
                 const selected = spot.id === selectedSpotId;
                 const routeEnd = index === designPanelRouteSpots.length - 1;
-                const last = routeEnd && !designPanelRouteClosed;
                 return (
                   <div key={spot.planVisit?.visit_id || `${spot.id}:${index}`}>
                     <div className="flex gap-3 items-stretch">
                       <div className="flex flex-col items-center" style={{ width: 26 }}>
                         <span className="h-[26px] w-[26px] shrink-0 rounded-full inline-flex items-center justify-center text-[11px] font-semibold font-mono" style={{ color: "var(--mc-accent-fg)", backgroundColor: "var(--mc-accent)" }}>{index + 1}</span>
-                        {!last && <span className="flex-1 my-0.5" style={{ width: 2, backgroundColor: "var(--mc-border)" }} />}
+                        {!routeEnd && <span className="flex-1 my-0.5" style={{ width: 2, backgroundColor: "var(--mc-border)" }} />}
                       </div>
                       <div className="flex-1 mb-2 grid grid-cols-[1fr_auto] items-center gap-2 min-w-0" style={{ padding: 10, borderRadius: 11, border: `1px solid ${selected ? "var(--mc-accent)" : "var(--mc-border)"}`, backgroundColor: selected ? "var(--mc-accent-soft)" : "var(--mc-surface-2)" }}>
                         <button
@@ -264,34 +253,10 @@ export default function DesignStageSidebar({
                   </div>
                 );
               })}
-              {designPanelRouteClosed && designPanelRouteSpots.length > 1 && (
-                <div className="flex gap-3 items-stretch" aria-label={`Return to ${designPanelRouteSpots[0].label || designPanelRouteSpots[0].id}`}>
-                  <div className="flex flex-col items-center" style={{ width: 26 }}>
-                    <span className="h-[26px] w-[26px] shrink-0 rounded-full inline-flex items-center justify-center text-[13px] font-semibold" style={{ color: "var(--mc-success)", backgroundColor: "color-mix(in srgb, var(--mc-success) 14%, transparent)", border: "1px solid var(--mc-success)" }}>↻</span>
-                  </div>
-                  <div className="flex-1 mb-2 grid grid-cols-[1fr_auto] items-center gap-2 min-w-0" style={{ padding: 10, borderRadius: 11, border: "1px solid var(--mc-success)", backgroundColor: "color-mix(in srgb, var(--mc-success) 10%, transparent)" }}>
-                    <div className="min-w-0">
-                      <span className="block truncate text-[12.5px] font-semibold" style={{ color: "var(--mc-success)" }}>
-                        Return to {designPanelRouteSpots[0].label || designPanelRouteSpots[0].id}
-                      </span>
-                      <span className="block truncate text-[10px] font-mono" style={{ color: "var(--mc-text-subtle)" }}>Loop closure</span>
-                    </div>
-                    {missionRouteMode && (
-                      <button type="button" aria-label="Open loop" title="Remove the loop closure so the route can be edited again"
-                        disabled={!!busy}
-                        onClick={onOpenMissionRouteLoop}
-                        className="h-7 w-7 shrink-0 inline-flex items-center justify-center text-[13px] leading-none active:translate-y-px disabled:opacity-40"
-                        style={{ borderRadius: 7, border: "1px solid var(--mc-border-strong)", backgroundColor: "var(--mc-surface)", color: "var(--mc-danger)" }}>
-                        ×
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
               {designPanelRouteSpots.length === 0 && !deliveryPlan?.enabled && (
                 <div className="text-[12px]" style={{ color: "var(--mc-text-muted)" }}>
                   {missionRouteMode
-                    ? "Click waypoints on the map or in the list to build the route."
+                    ? "Click waypoints in order. Click again to add another visit."
                     : "Turn on Edit Route to build the mission route."}
                 </div>
               )}

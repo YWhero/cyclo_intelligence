@@ -79,9 +79,7 @@ export default function useMissionRouteEditor({
     if (!routeMode || mutationLockRef.current || busy) return false;
     const requestedIds = Array.isArray(orderedIds) ? orderedIds : [];
     const validSpotIds = new Set(spots.map((spot) => spot.id));
-    const validIds = requestedIds.filter((id, index) => (
-      validSpotIds.has(id) && requestedIds[index - 1] !== id
-    ));
+    const validIds = requestedIds.filter((id) => validSpotIds.has(id));
     const currentIds = routeView.treeSpots.map((spot) => spot.id);
     if (
       currentIds.length === validIds.length
@@ -91,28 +89,17 @@ export default function useMissionRouteEditor({
     }
     markDirty();
     setFlowNodes((current) => syncMissionFlowNodesWithSpots(current, spots));
-    const keepClosed = routeView.closed && validIds.length > 1;
-    setFlowEdges(missionFlowEdgesForRouteOrder(validIds, keepClosed));
-    setRouteSourceIdState(
-      !keepClosed && validIds.length > 1 ? validIds[validIds.length - 1] : "",
-    );
+    setFlowEdges(missionFlowEdgesForRouteOrder(validIds));
+    setRouteSourceIdState(validIds[validIds.length - 1] || "");
     return true;
-  }, [busy, markDirty, routeMode, routeView.closed, routeView.treeSpots, setFlowEdges, setFlowNodes, spots]);
+  }, [busy, markDirty, routeMode, routeView.treeSpots, setFlowEdges, setFlowNodes, spots]);
 
-  const appendSpot = useCallback((spotId, { select = true } = {}) => {
+  const handleSpotClick = useCallback((spotId) => {
     if (!routeMode || mutationLockRef.current || busy) return false;
     const spot = spots.find((item) => item.id === spotId);
     if (!spot) return false;
     const currentIds = routeView.treeSpots.map((item) => item.id);
-    if (routeView.closed && currentIds.includes(spotId)) {
-      onMessage("Open the route loop before adding another visit");
-      return false;
-    }
-    if (currentIds[currentIds.length - 1] === spotId) {
-      onMessage(`${spot.label || spot.id} is already in the route`);
-      return false;
-    }
-    if (select) onSelectSpot(spotId);
+    onSelectSpot(spotId);
     if (currentIds.length === 0) {
       setRouteSourceIdState(spotId);
       onMessage(`Route start: ${spot.label || spot.id}`);
@@ -121,7 +108,7 @@ export default function useMissionRouteEditor({
     if (!setRouteOrder([...currentIds, spotId])) return false;
     onMessage(`${spot.label || spot.id} added to route`);
     return true;
-  }, [busy, onMessage, onSelectSpot, routeMode, routeView.closed, routeView.treeSpots, setRouteOrder, spots]);
+  }, [busy, onMessage, onSelectSpot, routeMode, routeView.treeSpots, setRouteOrder, spots]);
 
   const toggleMode = useCallback(() => {
     if (mutationLockRef.current || busy) return false;
@@ -141,50 +128,6 @@ export default function useMissionRouteEditor({
     return true;
   }, [busy, documentReady, onMessage, onPrepareEditMode]);
 
-  const handleSpotClick = useCallback((spotId) => {
-    if (!routeMode || mutationLockRef.current || busy) return false;
-    const spot = spots.find((item) => item.id === spotId);
-    if (!spot) return false;
-    onSelectSpot(spotId);
-
-    const routeIds = routeView.treeSpots.map((item) => item.id);
-    const targetIndex = routeIds.indexOf(spotId);
-    if (targetIndex < 0) return appendSpot(spotId, { select: false });
-
-    const sourceSpot = spots.find((item) => item.id === routeSourceId);
-    const closesOpenRoute = (
-      !routeView.closed
-      && routeIds.length > 1
-      && routeSourceId === routeIds[routeIds.length - 1]
-      && targetIndex === 0
-    );
-    if (closesOpenRoute) {
-      markDirty();
-      setFlowEdges(missionFlowEdgesForRouteOrder(routeIds, true));
-      setRouteSourceIdState("");
-      onMessage(
-        `Route closed: ${sourceSpot?.label || routeSourceId} -> ${spot.label || spot.id}`,
-      );
-      return true;
-    }
-
-    if (!routeView.closed && targetIndex === routeIds.length - 1) {
-      setRouteSourceIdState(spotId);
-      onMessage(`Route end: ${spot.label || spot.id}`);
-      return true;
-    }
-
-    if (!routeView.closed && routeSourceId === routeIds[routeIds.length - 1]) {
-      if (setRouteOrder([...routeIds, spotId])) {
-        onMessage(`${spot.label || spot.id} added as another route visit`);
-        return true;
-      }
-    }
-
-    onMessage(`${spot.label || spot.id} is already in the route`);
-    return false;
-  }, [appendSpot, busy, markDirty, onMessage, onSelectSpot, routeMode, routeSourceId, routeView.closed, routeView.treeSpots, setFlowEdges, setRouteOrder, spots]);
-
   const handleMapClick = useCallback(() => {
     if (!routeMode) return false;
     setRouteSourceIdState("");
@@ -200,17 +143,6 @@ export default function useMissionRouteEditor({
     onMessage("Route cleared");
     return true;
   }, [busy, flowEdges.length, markDirty, onMessage, routeMode, setFlowEdges]);
-
-  const openLoop = useCallback(() => {
-    if (!routeMode || mutationLockRef.current || busy || !routeView.closed) return false;
-    const routeIds = routeView.treeSpots.map((spot) => spot.id);
-    if (routeIds.length < 2) return false;
-    markDirty();
-    setFlowEdges(missionFlowEdgesForRouteOrder(routeIds, false));
-    setRouteSourceIdState(routeIds[routeIds.length - 1]);
-    onMessage("Loop opened");
-    return true;
-  }, [busy, markDirty, onMessage, routeMode, routeView.closed, routeView.treeSpots, setFlowEdges]);
 
   const moveSpot = useCallback((routeIndex, direction) => {
     if (!routeMode || mutationLockRef.current || busy) return false;
@@ -239,12 +171,10 @@ export default function useMissionRouteEditor({
     routeSourceId,
     routeView,
     setRouteOrder,
-    appendSpot,
     toggleMode,
     handleSpotClick,
     handleMapClick,
     clearRoute,
-    openLoop,
     moveSpot,
     removeSpot,
     resetEditing,

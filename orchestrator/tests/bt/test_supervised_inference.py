@@ -67,7 +67,7 @@ def test_load_never_starts_actuators_and_resume_is_explicit():
     assert [r.command for r in node.client.requests] == [7, 4, 5, 0]
     assert supervisor.loaded and not supervisor.running
     assert node.client.requests[-1].publish_to_robot
-    assert node.client.requests[-1].model_path == Owner.policy_path
+    assert supervisor.model_path == node.client.requests[-1].model_path == Owner.policy_path
     assert run(SupervisedCommand(Owner('RESUME'), supervisor)) == NodeStatus.SUCCESS
     assert node.client.requests[-1].command == 1 and supervisor.running
     assert node.client.requests[-1].initial_pose_sync is True
@@ -132,6 +132,7 @@ def test_clear_stops_before_unload_and_does_not_replay():
     assert run(clear) == NodeStatus.SUCCESS
     assert [r.command for r in node.client.requests][-2:] == [4, 5]
     assert not supervisor.loaded and not supervisor.running
+    assert supervisor.model_path == ''
     before = len(node.client.requests); supervisor.complete()
     assert before == len(node.client.requests)
 

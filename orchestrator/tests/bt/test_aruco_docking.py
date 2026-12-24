@@ -157,3 +157,123 @@ def test_high_resolution_profile_and_terminal_cleanup():
     assert action.outcome is None
     with pytest.raises(ValueError, match='camera_profile'):
         ArucoDock(None, camera_profile='invalid')
+
+
+def test_camera_tf_lag_selects_newest_matching_image_without_replay():
+    from builtin_interfaces.msg import Time
+    from geometry_msgs.msg import TransformStamped
+    from tf2_ros import Buffer
+    from orchestrator.bt.docking.runtime import DockRuntime
+    import time
+
+    rt = DockRuntime.__new__(DockRuntime)
+    rt.base_frame = 'base_link'
+    rt.buffer = Buffer()
+    rt.clock, rt.clock_at = 100.8, time.monotonic()
+
+    def header(ms):
+        return SimpleNamespace(frame_id='camera', stamp=Time(sec=100, nanosec=ms*1000000))
+
+    def add_tf(ms):
+        tf = TransformStamped()
+        tf.header.frame_id, tf.child_frame_id = rt.base_frame, 'camera'
+        tf.header.stamp = header(ms).stamp
+        tf.transform.rotation.w = 1.
+        tf.transform.translation.x = ms/1000
+        rt.buffer.set_transform(tf, 'test')
+
+    add_tf(250)
+    add_tf(542)
+    images = [SimpleNamespace(header=header(ms)) for ms in [300, 460, 530, 600, 680, 746]]
+    selected = rt.synchronized_image(images, None)
+    assert selected is images[2]
+    assert rt.tf('camera', selected.header.stamp).translation.x == pytest.approx(.53)
+    assert rt.synchronized_image(images[:3], (100, 530000000)) is None
+    add_tf(750)
+    assert rt.synchronized_image(images, (100, 530000000)) is images[-1]
+
+
+def test_camera_tf_missing_never_waits_or_looks_up_latest():
+    from builtin_interfaces.msg import Time
+    from orchestrator.bt.docking.runtime import DockRuntime
+    import time
+
+    rt = DockRuntime.__new__(DockRuntime)
+    rt.clock, rt.clock_at = 100., time.monotonic()
+    rt.base_frame = 'base_link'
+    attempts = []
+
+    def missing(target, source, timestamp):
+        attempts.append(timestamp.nanoseconds)
+        return False
+
+    rt.buffer = SimpleNamespace(can_transform=missing)
+    def image(sec, ns):
+        return SimpleNamespace(header=SimpleNamespace(frame_id='cam', stamp=Time(sec=sec, nanosec=ns)))
+
+    invalid = [image(0, 0), image(99, 499000000), image(100, 60000000)]
+    assert rt.synchronized_image(invalid, None) is None
+    assert not attempts
+    frames = [image(99, 800000000), image(99, 950000000)]
+    assert rt.synchronized_image(frames, None) is None
+    assert attempts == [99950000000, 99800000000]
+    with pytest.raises(ValueError, match='timestamp'):
+        rt.tf('cam', invalid[0].header.stamp)
+    attempts.clear()
+    rt.clock = 100.43
+    assert rt.synchronized_image(frames, None) is None
+    assert not attempts
+    assert 'lifetime' in rt.wait_reason
+
+
+def test_tf_notification_reselects_newest_frame_even_when_callbacks_arrive_out_of_order():
+    import threading
+    import time
+    from builtin_interfaces.msg import Time
+    from orchestrator.bt.docking.runtime import DockRuntime
+
+    runtime = DockRuntime.__new__(DockRuntime)
+    runtime.lock = threading.RLock()
+    runtime.halt, runtime.paused, runtime.updated = (threading.Event() for _ in range(3))
+    runtime.base_frame = 'base'
+    runtime.clock, runtime.clock_at = 101., time.monotonic()
+    runtime.images = []
+
+    def frame(ms):
+        stamp = Time(sec=100, nanosec=ms * 1000000)
+        return SimpleNamespace(header=SimpleNamespace(frame_id='cam', stamp=stamp))
+
+    runtime.on_image(frame(700))
+    newest = frame(950)
+    attempts = []
+
+    def ready(target, source, timestamp):
+        attempts.append(timestamp.nanoseconds)
+        if len(attempts) == 1:
+            runtime.on_image(newest)
+            runtime.on_image(frame(850))
+            runtime.updated.set()
+            return False
+        return True
+
+    runtime.buffer = SimpleNamespace(can_transform=ready)
+    assert runtime.next_image(None) is newest
+    assert attempts == [100700000000, 100950000000]
+    assert runtime.synchronized_image(runtime.images, (100, 950000000)) is None
+    runtime.paused.set()
+    assert runtime.next_image(None) is None
+
+
+def test_camera_transform_is_exact_and_nonblocking():
+    from builtin_interfaces.msg import Time
+    from orchestrator.bt.docking.runtime import DockRuntime
+
+    runtime = DockRuntime.__new__(DockRuntime)
+    runtime.base_frame = 'base'
+
+    def lookup(target, source, stamp):
+        assert (target, source, stamp.nanoseconds) == ('base', 'cam', 123000000045)
+        return SimpleNamespace(transform='exact')
+
+    runtime.buffer = SimpleNamespace(lookup_transform=lookup)
+    assert runtime.tf('cam', Time(sec=123, nanosec=45)) == 'exact'

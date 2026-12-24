@@ -19,6 +19,7 @@ import { shallowEqual, useSelector, useDispatch } from 'react-redux';
 import clsx from 'clsx';
 import toast, { useToasterStore } from 'react-hot-toast';
 import {
+  MdHome,
   MdPlayArrow,
   MdStop,
   MdDeleteOutline,
@@ -29,6 +30,7 @@ import {
 } from 'react-icons/md';
 import { useRosServiceCaller } from '../hooks/useRosServiceCaller';
 import Tooltip from './Tooltip';
+import useCycleHome from '../hooks/useCycleHome';
 import { InferencePhase } from '../constants/taskPhases';
 import {
   markLocalTaskInfoEdited,
@@ -42,6 +44,7 @@ import usePolicyBackendStatus, {
 } from '../hooks/usePolicyBackendStatus';
 import { getInferenceTimingWarnings } from '../utils/inferenceTiming';
 import { inferenceChunkSizeError } from '../utils/inferenceChunks';
+import { isTargetConditionedACT, targetReady } from '../utils/targetConditioned';
 
 const phaseGuideMessages = {
   [InferencePhase.READY]: 'Ready to start',
@@ -83,8 +86,11 @@ function buildTrtStatusUrl(modelPath, enginePath, serviceType) {
   return `${API_BASE}/backends/${serviceType}/trt/status?${params.toString()}`;
 }
 
-export default function InferenceControlPanel({ manualControlBusy = false }) {
+export default function InferenceControlPanel({ manualControlBusy = false, onHomeBusyChange }) {
   const dispatch = useDispatch();
+  const robotType = useSelector((state) => state.tasks.robotType);
+  const cycleHome = useCycleHome();
+  useEffect(() => { onHomeBusyChange?.(cycleHome.busy); }, [cycleHome.busy, onHomeBusyChange]);
   const taskInfo = useSelector(selectInferenceTaskInfo, shallowEqual);
   const inferenceStatus = useSelector((state) => state.tasks.inferenceStatus);
   const rosHost = useSelector((state) => state.ros.rosHost);
@@ -95,7 +101,7 @@ export default function InferenceControlPanel({ manualControlBusy = false }) {
   const [spinnerIndex, setSpinnerIndex] = useState(0);
   const [pendingRobotDeployIntent, setPendingRobotDeployIntent] = useState(null);
   const manualControlBusyRef = useRef(manualControlBusy);
-  manualControlBusyRef.current = manualControlBusy;
+  manualControlBusyRef.current = manualControlBusy || cycleHome.busy;
 
   const { sendRecordCommand } = useRosServiceCaller();
 
@@ -313,6 +319,20 @@ export default function InferenceControlPanel({ manualControlBusy = false }) {
       return;
     }
 
+    if (isTargetConditionedACT(taskInfo.policyPath)) {
+      try {
+        const response = await fetch('/api/tc-act/status');
+        const target = await readJsonResponse(response);
+        if (!response.ok || !targetReady(target)) {
+          toast.error('제품을 선택하고 실시간 마스크 추적이 준비된 뒤 시작하세요.');
+          return;
+        }
+      } catch (error) {
+        toast.error('타깃 마스크 연결을 확인하세요.');
+        return;
+      }
+    }
+
     let startIntent;
     if (isPaused && taskInfo.policyPath === lastPolicyPath) {
       startIntent = {
@@ -414,9 +434,10 @@ export default function InferenceControlPanel({ manualControlBusy = false }) {
     }
   }, [executeCommand]);
 
-  const startEnabled = shouldCheckBackend && backendReadiness.ready && !manualControlBusy;
+  const startEnabled = shouldCheckBackend && backendReadiness.ready && !manualControlBusy && !cycleHome.busy;
   const stopEnabled = isInferencing || isSyncing;
-  const clearEnabled = isModelLoaded;
+  const clearEnabled = isModelLoaded && !cycleHome.busy;
+  const homeDisabled = Boolean(cycleHome.pending) || (!cycleHome.busy && (manualControlBusy || isLoading || taskInfo.inferenceMode !== 'robot' || !cycleHome.status.supported_robots?.includes(robotType)));
   const startDescription = manualControlBusy
     ? 'Wait for gripper movement to finish'
     : isBackendStartBlocked
@@ -558,9 +579,19 @@ export default function InferenceControlPanel({ manualControlBusy = false }) {
 
   return (
     <>
+      {(cycleHome.error || cycleHome.status.stage) && <p role="status" aria-label="Cycle Home status" className="text-sm text-gray-600">
+        {cycleHome.error || cycleHome.status.stage}
+      </p>}
       <div className={classBody}>
         <span className="text-lg font-semibold text-gray-500 whitespace-nowrap px-1 shrink-0">Inference</span>
         <div className="w-px h-2/3 bg-gray-300 shrink-0"></div>
+        <Tooltip position="bottom" content="Stop inference and return to Task905’s recorded start pose (arms, hands and lift; head stays in place)">
+          <button type="button" aria-label="Cycle Home" className={classBtn('Cycle Home', homeDisabled)}
+            disabled={homeDisabled}
+            onClick={() => cycleHome.busy ? cycleHome.cancel() : cycleHome.start(robotType)}>
+            <MdHome size={20} />{cycleHome.busy ? 'Cancel Home' : 'Cycle Home'}
+          </button>
+        </Tooltip>
         {controlButtons.map(({ label, icon: Icon, color, enabled, handler, description, shortcut }) => {
           const isDisabled = !enabled;
           return (

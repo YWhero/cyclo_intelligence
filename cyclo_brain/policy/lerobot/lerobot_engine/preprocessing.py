@@ -125,5 +125,8 @@ class PreprocessingMixin:
             torch.from_numpy(flat_state).unsqueeze(0).to(self._device)
         )
 
+        if getattr(self, '_act_tactile', False):
+            frame = self._robot.policy_pressure()
+            batch['observation.tactile.right'] = torch.from_numpy(frame).unsqueeze(0).to(self._device)
         batch["task"] = [task_instruction or ""]
         return batch

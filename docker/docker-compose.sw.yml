@@ -1,0 +1,18 @@
+# SW host deployment: layer over docker-compose.yml.
+services:
+  cyclo_intelligence:
+    container_name: cyclointelligence_sw_container
+    image: sw:cyclo-intelligence-permanent-20261202
+    volumes:
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/workspace:/workspace
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/huggingface:/root/.cache/huggingface
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/agent:/var/run/agent
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/ui:/usr/share/nginx/html:rw
+  groot:
+    volumes:
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/workspace:/workspace
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/huggingface:/root/.cache/huggingface
+  lerobot:
+    volumes:
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/workspace:/workspace
+      - /mnt/ssd/sungwoo/container-data/cyclointelligence_sw_container/huggingface:/root/.cache/huggingface

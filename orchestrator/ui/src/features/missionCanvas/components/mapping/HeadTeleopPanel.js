@@ -146,7 +146,7 @@ export default function HeadTeleopPanel({ disabled = false, onMovingChange }) {
       <p className="text-xs m-0" style={{ color: MISSION_TEXT_MUTED }}>
         Hold a direction to move slowly. Release to stop.<br />
         Focus the controls to use I / J / K / L.<br />
-        Pitch −0.232…0.695 · Yaw −0.350…0.350 rad
+        Pitch −0.232…0.870 · Yaw −0.350…0.350 rad
       </p>
     </Panel>
   );

@@ -157,6 +157,7 @@ def _ctor_port_defs(cls: Type[BTNode]) -> list[dict]:
         if (
             param.name == 'self'
             or param.name in _INTERNAL_KWARGS
+            or param.name in getattr(cls, 'legacy_ports', ())
             or param.kind in (
                 inspect.Parameter.VAR_POSITIONAL,
                 inspect.Parameter.VAR_KEYWORD,

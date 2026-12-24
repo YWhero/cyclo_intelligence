@@ -251,3 +251,66 @@ test('height-only reference and mission XML preserve the condition and height wi
   const gate = [...parseBTXml(xml).nodeDataMap.values()].find(({ tag }) => tag === 'ArmStateGate');
   expect(gate.params).toEqual(params);
 });
+
+test('TTG subscribes to GR00T and shows predictions without any joint targets', () => {
+  const sample = { available: true, frames: 12.75, seconds: 0.85, timestamp: Date.now() / 1000 };
+  useNavigationRosTopic.mockReturnValue({ topicData: { data: { data: JSON.stringify(sample) } } });
+  const { container } = render(<Editor />);
+  fireEvent.change(control(container, 'condition_mode'), { target: { value: 'ttg' } });
+  expect(useNavigationRosTopic).toHaveBeenLastCalledWith('/groot/ttg', expect.any(Object));
+  expect(screen.getByText('Current TTG: 0.850 s')).toBeInTheDocument();
+  expect(control(container, 'ttg_threshold_sec')).toHaveValue(1);
+  expect(control(container, 'hold_sec')).toHaveValue(0.5);
+  expect(control(container, 'feedback_timeout_sec')).toHaveValue(3);
+  for (const key of ['arm_side', 'left_hand_joints', 'joint_threshold', 'distance_rule', 'height_min_m']) {
+    expect(control(container, key)).toBeNull();
+  }
+  fireEvent.change(control(container, 'ttg_threshold_sec'), { target: { value: '-1' } });
+  expect(screen.getByText(/nonnegative TTG threshold/)).toBeInTheDocument();
+});
+
+test('TTG display ignores unavailable, malformed and stale predictions', () => {
+  const { rerender } = render(<Editor initial={{ condition_mode: 'ttg' }} />);
+  for (const data of ['invalid', '{"available":false}', '{"available":true,"frames":1,"seconds":0.1,"timestamp":1}']) {
+    useNavigationRosTopic.mockReturnValue({ topicData: { data: { data } } });
+    rerender(<Editor initial={{ condition_mode: 'ttg' }} />);
+    expect(screen.queryByText(/Current TTG/)).toBeNull();
+  }
+  expect(screen.getByText(/prediction is stale/)).toBeInTheDocument();
+});
+
+test('TTG threshold and timers round-trip through references and mission XML', () => {
+  const params = { condition_mode: 'ttg', ttg_threshold_sec: '0.5', start_delay_sec: '2',
+    hold_sec: '.5', feedback_timeout_sec: '3', timeout_sec: '60' };
+  const file = makeArmGateReference(params, 'ffw_sh5_rev1');
+  expect(parseArmGateReference(JSON.stringify(file), 'ffw_sh5_rev1')).toMatchObject(params);
+  for (const value of ['', '-1', 'NaN', 'Infinity']) {
+    expect(() => makeArmGateReference({ ...params, ttg_threshold_sec: value })).toThrow(/TTG/);
+  }
+  const nodes = [{ id: 'gate', position: { x: 0, y: 0 }, data: { nodeType: 'ArmStateGate', label: 'Finish', params } }];
+  const xml = serializeFromGraph(nodes, [], new Map([['gate', { tag: 'ArmStateGate', name: 'Finish', params }]]));
+  const gate = [...parseBTXml(xml).nodeDataMap.values()].find(({ tag }) => tag === 'ArmStateGate');
+  expect(gate.params).toEqual(params);
+});
+
+test('legacy TTG values stay in frames until the user enters seconds', () => {
+  const params = { condition_mode: 'ttg', ttg_threshold_frames: '7' };
+  const { container } = render(<Editor initial={params} />);
+  expect(control(container, 'ttg_threshold_sec')).toHaveValue(null);
+  expect(screen.getByText(/Legacy limit of 7 frames/)).toBeInTheDocument();
+  const nodes = [{ id: 'gate', position: { x: 0, y: 0 }, data: { nodeType: 'ArmStateGate', params } }];
+  const serialize = (values) => serializeFromGraph(nodes, [], new Map([
+    ['gate', { tag: 'ArmStateGate', name: 'Finish', params: values }],
+  ]));
+  expect(serialize(params)).toContain('ttg_threshold_frames="7"');
+  const edited = serialize({ ...params, ttg_threshold_sec: '0.35' });
+  expect(edited).toContain('ttg_threshold_sec="0.35"');
+  expect(edited).not.toContain('ttg_threshold_frames');
+});
+
+test('TTG never displays frames as seconds when conversion is unavailable', () => {
+  const sample = { available: true, frames: 0.5, timestamp: Date.now() / 1000 };
+  useNavigationRosTopic.mockReturnValue({ topicData: { data: { data: JSON.stringify(sample) } } });
+  render(<Editor initial={{ condition_mode: 'ttg' }} />);
+  expect(screen.queryByText(/Current TTG/)).toBeNull();
+});

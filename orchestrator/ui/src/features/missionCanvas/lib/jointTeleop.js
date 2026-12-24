@@ -100,8 +100,8 @@ export class JointTeleopClient {
       return `Waiting for leader ${this.config.id} command stream`;
     }
     if (!this.positions || this.now() - this.stateAt > STATE_MAX_AGE_MS) return `Waiting for fresh ${this.config.id} joint states`;
-    const outside = this.positions.findIndex((value, i) => value < this.config.limits[i][0] || value > this.config.limits[i][1]);
-    if (outside >= 0) return `${this.config.axisLabels[outside]} outside safe range — recover the joint before teleop`;
+    // Measured positions outside UI bounds do not block manual recovery.
+    // moveTo still validates destination limits before sending a preset/max move.
     if (this.now() - this.controllerAt > CONTROLLER_MAX_AGE_MS) return `Waiting for ${this.config.id} controller status`;
     if (this.controllerState !== "active") return `${this.config.label} controller ${this.controllerState}`;
     return "";

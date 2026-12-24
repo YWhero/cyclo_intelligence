@@ -35,6 +35,8 @@ export default function useBtParameterDraft({ nodes, selectedNodeId, onParamChan
 
   const policyBrowserPath = useMemo(() => {
     const model = String(localParams.model || '').toLowerCase();
+    if (model.startsWith('rho')) return DEFAULT_PATHS.RHO_CHECKPOINTS_PATH;
+    if (model.includes('vitacformer')) return DEFAULT_PATHS.VITACFORMER_CHECKPOINTS_PATH;
     return model.startsWith('groot')
       ? DEFAULT_PATHS.GROOT_CHECKPOINTS_PATH
       : DEFAULT_PATHS.LEROBOT_CHECKPOINTS_PATH;

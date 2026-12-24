@@ -14,6 +14,7 @@
 //
 // Author: Seongwoo Kim
 
+import { ARM_GATE_MODES } from './armStateGateConfig';
 import {
   withJointSelectionDefaults,
   isJointControlFieldDisabled,
@@ -27,7 +28,7 @@ export const NUMBER_PARAMS = new Set([
   'timeout_sec',
   'height_min_m', 'work_height_max_m', 'hold_sec', 'feedback_timeout_sec',
   'hand_threshold', 'start_delay_sec',
-  'distance_target_m', 'distance_tolerance_m',
+  'distance_target_m', 'distance_tolerance_m', 'ttg_threshold_sec',
   'distance_m', 'speed_mps', 'angular_speed_rps', 'timeout_s',
   'pose_speed_rad_s',
 ]);
@@ -101,6 +102,8 @@ export function normalizeSendCommandParams(params, nodeType, robotType = '') {
 export const ENUM_PARAMS = {
   model: [
     'lerobot:act',
+    'vitacformer:vitacformer',
+    'rho:rho',
     'lerobot:diffusion',
     'lerobot:smolvla',
     'lerobot:xvla',
@@ -119,6 +122,11 @@ export const ENUM_PARAMS = {
 };
 
 export function enumOptionsFor(nodeType, key, params) {
+  if (nodeType === 'ArmStateGate') {
+    if (key === 'condition_mode') return ARM_GATE_MODES;
+    if (key === 'arm_side') return ['both', 'left', 'right'];
+    if (key === 'distance_rule') return ['within_tolerance', 'at_most', 'at_least'];
+  }
   if (['ArucoDock', 'DockRetreat'].includes(nodeType) && key === 'footprint_profile') return ['circle', 'sg2_autonomy_base'];
   if (nodeType === 'ArucoDock' && key === 'camera_profile') return ['VGA', 'HD720'];
   if (nodeType === 'ArucoDock' && key === 'image_mode') return ['raw', 'rectified'];

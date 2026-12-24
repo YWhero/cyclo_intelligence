@@ -83,3 +83,39 @@ test('saves the captured pose as a downloadable JointControl JSON file', () => {
     click.mockRestore();
   }
 });
+
+test('waits for feedback and captures all groups from the main topic alone', () => {
+  const apply = jest.fn();
+  let feedback = null;
+  useNavigationRosTopic.mockImplementation((topic) => ({
+    topicData: topic === '/joint_states' ? feedback : null,
+  }));
+  const panel = () => <JointControlPoseCapture robotType="ffw_sh5_rev1" nodeLabel="Pose" onApplyParams={apply} />;
+  const view = render(panel());
+  const all = screen.getByRole('button', { name: 'Capture All' });
+  fireEvent.click(screen.getByRole('button', { name: 'Enable live capture' }));
+  expect(all).toBeDisabled();
+  expect(screen.getByRole('status')).toHaveTextContent('Waiting for fresh /joint_states');
+  feedback = { data: { name: names, position: names.map((_, i) => i / 10) } };
+  view.rerender(panel());
+  expect(screen.getByRole('status')).toHaveTextContent('Live joint feedback received');
+  fireEvent.click(all);
+  expect(Object.fromEntries(apply.mock.calls)).toMatchObject({
+    enable_head: 'true', enable_lift: 'true', enable_arms: 'true', enable_hands: 'true',
+    head_positions: '0, 0.1', lift_position: '0.2', right_positions: '1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6',
+  });
+  feedback = null;
+  view.rerender(panel());
+  expect(all).toBeDisabled();
+});
+
+test('an incomplete hand message cannot shift the main joint positions', () => {
+  const apply = jest.fn();
+  useNavigationRosTopic.mockImplementation((topic) => ({ topicData: { data: topic === '/joint_states'
+    ? { name: ['head_joint1', 'head_joint2'], position: [0.2, -0.1] }
+    : { name: ['finger_l_joint1'], position: [] } } }));
+  render(<JointControlPoseCapture robotType="ffw_sh5_rev1" nodeLabel="Pose" onApplyParams={apply} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Enable live capture' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Capture Head' }));
+  expect(apply).toHaveBeenCalledWith('head_positions', '0.2, -0.1');
+});

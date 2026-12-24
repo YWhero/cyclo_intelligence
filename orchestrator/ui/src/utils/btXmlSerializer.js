@@ -92,6 +92,11 @@ function attrPairs(el) {
 }
 
 function paramsForXml(tag, params = {}) {
+  if (tag === 'ArmStateGate' && params.ttg_threshold_sec != null) {
+    const out = { ...params };
+    delete out.ttg_threshold_frames;
+    return out;
+  }
   if (tag === 'ArucoDock') {
     return Object.fromEntries(Object.entries(params).filter(([, value]) =>
       value != null && String(value).trim() !== ''));

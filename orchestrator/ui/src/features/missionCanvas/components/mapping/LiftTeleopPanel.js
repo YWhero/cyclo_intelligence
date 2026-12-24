@@ -135,10 +135,15 @@ export default function LiftTeleopPanel({ disabled = false, onMovingChange }) {
           </ActionButton>
         ))}
       </div>
+      {state.direction?.startsWith("max-") && (
+        <ActionButton variant="secondary" onClick={() => act("stop")}>
+          Stop lift
+        </ActionButton>
+      )}
       <p className="text-xs m-0" style={{ color: MISSION_TEXT_MUTED }}>
         Hold a direction to move slowly. Release to stop.<br />
         Focus the controls to use U / O.<br />
-        Range −0.500…0.000 m. Max moves continuously to the selected limit.
+        Range −0.500…0.000 m. Max moves continuously to the selected limit; Stop lift interrupts the move.
       </p>
     </Panel>
   );

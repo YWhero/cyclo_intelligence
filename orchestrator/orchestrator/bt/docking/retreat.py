@@ -20,6 +20,8 @@ def retreat_progress(start, current):
 
 
 class DockRetreatRuntime(DockRuntime):
+    uses_camera = False
+
     def __init__(self, node, distance, speed, timeout, scan_topic, odom_topic, cmd_vel_topic, base_frame, footprint_profile):
         super().__init__(node, 0, .18, DockConfig(timeout=timeout),
                          '/zed/left/image_raw', '/zed/left/camera_info',

@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 from typing import List, Optional
+from .prepare_guard import require_prepared
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -53,6 +55,8 @@ class ServiceHandler:
     def _handle_serialized(self, request):
         cmd = int(request.command)
         try:
+            if cmd in (CMD_LOAD, CMD_START, CMD_RESUME):
+                require_prepared(getattr(request, 'task_instruction', '') or getattr(self._session, 'task_instruction', ''))
             if cmd == CMD_CAPABILITIES:
                 return self._make_response(True, HOLD_CAPABILITY)
             if self._fault_latched.is_set() and cmd in (
@@ -88,6 +92,8 @@ class ServiceHandler:
             return self._make_response(False, "robot_type is required")
 
         root = Path(request.model_path)
+        if root.is_file() and (root.parent.parent / "target_conditioned.json").is_file():
+            root = root.parent.parent
         if not (root / "config.json").is_file() and (root / "pretrained_model/config.json").is_file():
             root = root / "pretrained_model"
         config_path = root / "config.json"
@@ -99,7 +105,9 @@ class ServiceHandler:
         ):
             raise ValueError("Select a trained subtask instruction before LOAD")
         chunk_size = requested_chunk_size(getattr(request, "action_chunk_size", 0))
-        per_step_actions = config.get("type") == "act" and act_execution_steps(config, chunk_size) == 1
+        per_step_actions = (config.get("cyclo_target_conditioned_act") is True
+                            or (config.get("type") == "act"
+                                and act_execution_steps(config, chunk_size) == 1))
         if per_step_actions:
             contract_path = root / "inference_contract.json"
             contract = json.loads(contract_path.read_text()) if contract_path.is_file() else {}
@@ -167,6 +175,9 @@ class ServiceHandler:
         if instruction:
             self._session.task_instruction = instruction
             self._control_loop.set_task_instruction(instruction)
+        if (Path(os.getenv('CYCLO_CATD_DIR', '/workspace/catd')) / 'enabled').is_file():
+            from catd_stream import policy_start
+            policy_start()
         syncing = self._start_control_loop(request)
         self._session.mark_running()
         return self._make_response(True, "syncing" if syncing else "running")

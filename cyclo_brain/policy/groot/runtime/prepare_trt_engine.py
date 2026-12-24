@@ -18,10 +18,7 @@ _POLICY_RUNTIME_PATH = os.environ.get("POLICY_RUNTIME_PATH", "/policy_runtime")
 if os.path.isdir(_POLICY_RUNTIME_PATH) and _POLICY_RUNTIME_PATH not in sys.path:
     sys.path.insert(0, _POLICY_RUNTIME_PATH)
 
-from gr00t.data.embodiment_tags import EmbodimentTag
-from gr00t.policy.gr00t_policy import Gr00tPolicy
-
-from runtime.inference_engine import GR00TInference, build_trt_engine
+from runtime.checkpoint_runtime import checkpoint_runtime, select_source
 from tensorrt_assets import checkpoint_identity, runtime_identity, sha256_file, validate_manifest
 
 
@@ -100,6 +97,9 @@ def main() -> int:
     if args.workspace_mb <= 0:
         raise ValueError("workspace_mb must be positive")
 
+    family = checkpoint_runtime(args.model_path)
+    if family == "guidedvla":
+        raise ValueError("GuidedVLA requires PyTorch. Standard TensorRT engines omit depth guidance.")
     reuse_existing = os.path.exists(engine_path) and os.path.getsize(engine_path) > 0 and not args.force
     if reuse_existing and os.path.isfile(_manifest_path(engine_path)):
         with open(_manifest_path(engine_path)) as stream:
@@ -112,18 +112,14 @@ def main() -> int:
     manifest["message"] = "Building TensorRT engine"
     _write_manifest(engine_path, manifest)
 
-    inference = GR00TInference()
+    inference = None
     try:
+        select_source(family)
+        from runtime.inference_engine import GR00TInference, build_trt_engine
+        inference = GR00TInference(standard=(family == "standard"))
         LOGGER.info("Loading GR00T policy from: %s", args.model_path)
         inference._sync_hf_token_for_gated_backbones()
-        from runtime.cached_cosmos_processor import cached_cosmos_processor
-
-        with cached_cosmos_processor():
-            inference.policy = Gr00tPolicy(
-                embodiment_tag=EmbodimentTag.NEW_EMBODIMENT,
-                model_path=args.model_path,
-                device="cuda",
-            )
+        inference.policy = inference.load_checkpoint(args.model_path)
         inference.init_policy_info()
 
         LOGGER.info("Building model-schema synthetic observation")
@@ -165,7 +161,8 @@ def main() -> int:
         return 1
     finally:
         try:
-            inference.cleanup()
+            if inference is not None:
+                inference.cleanup()
         except Exception:
             LOGGER.debug("cleanup failed", exc_info=True)
 

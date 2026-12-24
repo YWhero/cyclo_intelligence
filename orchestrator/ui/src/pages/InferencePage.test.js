@@ -1,9 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import InferencePage from './InferencePage';
-import taskReducer from '../features/tasks/taskSlice';
+import taskReducer, { setInferenceTaskInfo } from '../features/tasks/taskSlice';
 
 const mockRefresh = jest.fn().mockResolvedValue({ success: true });
-const mockState = { tasks: { ...taskReducer(undefined, { type: '@@INIT' }), robotType: 'ffw_sg2_rev1' },
+let mockState = { tasks: { ...taskReducer(undefined, { type: '@@INIT' }), robotType: 'ffw_sg2_rev1' },
   ui: { isFirstLoad: { inference: false } } };
 beforeEach(() => mockRefresh.mockResolvedValue({ success: true }));
 jest.mock('react-redux', () => ({ useSelector: (fn) => fn(mockState), useDispatch: () => jest.fn() }));
@@ -26,7 +26,7 @@ jest.mock('../components/HeartbeatStatus', () => () => null);
 jest.mock('../components/InlineSystemStatus', () => () => null);
 jest.mock('../components/ImageGrid', () => () => null);
 jest.mock('../components/RobotViewer3D', () => () => null);
-jest.mock('../components/RecordTopicMonitor', () => () => null);
+jest.mock('../components/RecordTopicMonitor', () => () => <span>Topic Monitor</span>);
 
 test('gripper tab preserves model settings and forwards movement lock to Start across tab switches', () => {
   render(<InferencePage />);
@@ -86,4 +86,20 @@ test('DAgger tab ownership locks Start, Pose and Gripper after tab switches', ()
   expect(screen.getByRole('button', { name:'Start inference' })).toBeDisabled();
   expect(screen.getByTestId('pose-tools')).toHaveAttribute('data-locked','true');
   expect(screen.getByTestId('gripper-tools')).toHaveAttribute('data-locked','true');
+});
+
+test.each(['Task905-943-GR00T-WhitePad-LatentFlow-Best15k-Latest20k/checkpoint-15000', 'standard/checkpoint-20000'])(
+  'GR00T %s shares the lower row and panel dimensions with Topic Monitor', (checkpoint) => {
+  const previous = mockState.tasks;
+  mockState = { ...mockState, tasks: taskReducer(previous, setInferenceTaskInfo({ serviceType: 'groot',
+    policyPath: '/workspace/model/groot/' + checkpoint })) };
+  try {
+    render(<InferencePage />);
+    const monitor = screen.getByText('Topic Monitor').parentElement;
+    const preview = screen.getByRole('complementary').parentElement;
+    expect(monitor.nextElementSibling).toBe(preview);
+    expect(preview.className).toBe(monitor.className);
+    fireEvent.click(screen.getByRole('button', { name: '3D' }));
+    expect(monitor.nextElementSibling).toBe(preview);
+  } finally { mockState = { ...mockState, tasks: previous }; }
 });

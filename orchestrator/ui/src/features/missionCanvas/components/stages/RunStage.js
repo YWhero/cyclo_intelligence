@@ -14,8 +14,10 @@
 //
 // Author: Seongwoo Kim
 
+import { useState } from "react";
 import { TopicStatusPanel } from "../../../mapWorkspace/components/mapChrome";
 import RuntimeControlsHud from "../../../mapWorkspace/components/RuntimeControlsHud";
+import MappingTeleopSwitcher from "../mapping/MappingTeleopSwitcher";
 import RunTaskParameters from "../run/RunTaskParameters";
 import RunSessionPanel from "../run/RunSessionPanel";
 
@@ -54,7 +56,11 @@ export function RunStageSidebar({
   onMissionChange,
   topicRows,
   onTaskParametersSaved,
+  teleopDisabled,
+  onPublishTeleop,
+  onMessage,
 }) {
+  const [remoteOpen, setRemoteOpen] = useState(false);
   return (
     <>
       <RunSessionPanel
@@ -68,6 +74,13 @@ export function RunStageSidebar({
         onMissionChange={onMissionChange}
         taskParameters={<RunTaskParameters mapName={mapName} missionName={missionName} disabled={missionSelectDisabled} onSaved={onTaskParametersSaved} />}
       />
+      <section className="grid gap-2">
+        <button type="button" className="rounded-lg border p-2 text-left" aria-expanded={remoteOpen}
+          onClick={() => setRemoteOpen(open => !open)}>
+          {remoteOpen ? "Hide remote controls" : "Show remote controls"}
+        </button>
+        {remoteOpen && <MappingTeleopSwitcher disabled={teleopDisabled} onPublish={onPublishTeleop} onMessage={onMessage} />}
+      </section>
       <TopicStatusPanel topicRows={topicRows} />
     </>
   );

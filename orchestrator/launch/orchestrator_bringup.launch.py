@@ -20,7 +20,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription
+from launch.actions import IncludeLaunchDescription, ExecuteProcess
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
 
@@ -56,6 +56,7 @@ def generate_launch_description():
             'unregister_timeout': 10.0,
             'default_call_service_timeout': 0.0,
             'call_services_in_new_thread': True,
+            'use_events_executor': True,
             # JSON scan/TF streams otherwise saturate Wi-Fi and rosbridge queues.
             'use_compression': True,
             'port': rosbridge_port,
@@ -81,9 +82,27 @@ def generate_launch_description():
         parameters=[{'port': web_video_server_port}]
     )
 
+    depth_preview_node = Node(
+        package='orchestrator',
+        executable='depth_preview',
+        name='head_depth_preview',
+        output='screen',
+        respawn=True,
+        respawn_delay=2.0,
+    )
+
+    dafusion_python = os.environ.get('DAFUSION_PYTHON', '/workspace/dafusion-runtime/bin/python')
+    dafusion_preview_node = ExecuteProcess(
+        cmd=[dafusion_python,
+             '-m', 'orchestrator.dafusion_preview'],
+        output='screen', respawn=True, respawn_delay=15.0,
+    )
+
     return LaunchDescription([
         orchestrator_launch,
         rosbridge_websocket_node,
         rosbag_recorder_node,
-        web_video_server_node
+        web_video_server_node,
+        depth_preview_node,
+        *([dafusion_preview_node] if os.path.isfile(dafusion_python) else []),
     ])

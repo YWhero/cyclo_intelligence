@@ -1,0 +1,11 @@
+# Reuse the installed Jetson CUDA/PyTorch and Zenoh/s6 foundation.
+FROM robotis/vitacformer-zenoh:1.0.0-arm64
+ENV PIP_CONFIG_FILE=/dev/null
+ENV PIP_INDEX_URL=https://pypi.org/simple PIP_EXTRA_INDEX_URL=
+RUN pip install --no-cache-dir 'transformers==5.10.1' 'accelerate==1.10.0' \
+    'draccus==0.10.0' 'einops>=0.8.0' 'peft==0.18.0' 'roma==1.8.0'
+ENV POLICY_BACKEND=rho POLICY_ENGINE_MODULE=rho_engine
+ENV PYTHONPATH=/app:/rho:/policy_runtime:/zenoh_sdk:/robot_client_sdk:/action_chunk_processing_sdk
+ENV RHO_EXECUTION_HORIZON=25 HF_ENDPOINT=https://huggingface.co
+ENV GET_ACTION_TIMEOUT_S=120.0
+WORKDIR /app

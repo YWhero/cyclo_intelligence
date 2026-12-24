@@ -24,6 +24,8 @@ import RecordControlPanel from '../components/RecordControlPanel';
 import HeartbeatStatus from '../components/HeartbeatStatus';
 import InlineSystemStatus from '../components/InlineSystemStatus';
 import ImageGrid from '../components/ImageGrid';
+import HeadDepthPreview from '../components/HeadDepthPreview';
+import DAFusionPreview from '../components/DAFusionPreview';
 import RobotViewer3D from '../components/RobotViewer3D';
 import SegmentPanel from '../components/SegmentPanel';
 import RecordTopicMonitor from '../components/RecordTopicMonitor';
@@ -188,11 +190,19 @@ export default function RecordPage({ isActive = true }) {
           </div>
           <div className="flex-[4] min-h-[120px] flex flex-row items-center justify-center mx-1 gap-2 h-full relative">
             {show3DViewer && (
-              <div className="h-[85%] rounded-2xl overflow-hidden relative" style={{ aspectRatio: '4/3' }}>
+              <div className="h-[85%] min-w-0 flex-1 rounded-2xl overflow-hidden relative" style={{ aspectRatio: '4/3' }}>
                 <RobotViewer3D mode="live" />
               </div>
             )}
-            <div className="h-[85%]" style={{ aspectRatio: '4/3' }}>
+            {/^ffw_sh5(?:_rev1)?$/i.test(robotType) && (
+              <div className="h-[85%] min-w-0 flex-[2] max-w-[800px]">
+                <div className="h-full flex gap-2">
+                  <div className="min-w-0 flex-1"><HeadDepthPreview isActive={isActive} /></div>
+                  <div className="min-w-0 flex-1"><DAFusionPreview isActive={isActive} /></div>
+                </div>
+              </div>
+            )}
+            <div className="h-[85%] min-w-0 flex-1" style={{ aspectRatio: '4/3' }}>
               <RecordTopicMonitor />
             </div>
             <button

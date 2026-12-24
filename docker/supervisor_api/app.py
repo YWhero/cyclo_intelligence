@@ -336,6 +336,18 @@ _BACKENDS: Dict[str, Dict[str, str]] = {
         "image": f"robotis/lerobot-zenoh:1.4.1-{_BACKEND_ARCH}",
         "services": ["main-runtime", "engine-process"],
     },
+    "rho": {
+        "service": "rho",
+        "container": "rho_server",
+        "image": f"robotis/rho-zenoh:1.0.0-{_BACKEND_ARCH}",
+        "services": ["main-runtime", "engine-process"],
+    },
+    "vitacformer": {
+        "service": "vitacformer",
+        "container": "vitacformer_server",
+        "image": f"robotis/vitacformer-zenoh:1.0.0-{_BACKEND_ARCH}",
+        "services": ["main-runtime", "engine-process"],
+    },
     "groot": {
         "service": "groot",
         "container": "groot_server",
@@ -390,12 +402,26 @@ def _backend_lifecycle_lock(name: str) -> asyncio.Lock:
     return _BACKEND_LIFECYCLE_LOCKS.setdefault(name, asyncio.Lock())
 
 _REQUIRED_BACKEND_MOUNTS: Dict[str, tuple[str, ...]] = {
+    "rho": ("/rho", "/workspace", "/policy_runtime", "/app/rho_engine",
+            "/zenoh_sdk", "/robot_client_sdk", "/action_chunk_processing_sdk",
+            "/orchestrator_config"),
+    "vitacformer": (
+        "/workspace",
+        "/zenoh_sdk",
+        "/robot_client_sdk",
+        "/action_chunk_processing_sdk",
+        "/policy_runtime",
+        "/app/vitacformer_engine",
+        "/zenoh_sdk/messages",
+        "/orchestrator_config",
+    ),
     "lerobot": (
         "/workspace",
         "/robot_client_sdk",
         "/action_chunk_processing_sdk",
         "/policy_runtime",
         "/app/lerobot_engine",
+        "/etc/s6-overlay/s6-rc.d/target-tracker",
         "/orchestrator_config",
     ),
     "groot": (
@@ -406,6 +432,7 @@ _REQUIRED_BACKEND_MOUNTS: Dict[str, tuple[str, ...]] = {
         "/app/groot_engine",
         "/app/runtime",
         "/orchestrator_config",
+        "/gr00t/gr00t",
     ),
 }
 
@@ -488,10 +515,13 @@ def _normalized_host_path(path: Optional[str]) -> Optional[str]:
 
 
 def _self_container_candidates() -> List[str]:
+    identity = _load_sibling_module("container_identity", "container_identity.py")
     candidates = [
         os.environ.get("CYCLO_SUPERVISOR_API_CONTAINER_NAME"),
+        identity.docker_container_id(),
         os.environ.get("HOSTNAME"),
         "cyclo_intelligence",
+        "cyclointelligence_sw_container",
     ]
     seen: List[str] = []
     for candidate in candidates:
@@ -1174,6 +1204,7 @@ def _parse_svstat(raw: str) -> dict:
 
 @asynccontextmanager
 async def _app_lifespan(_app: FastAPI):
+    catd_api.startup()
     # Stay subscribed before Nav2 starts. Its global costmap publishes one
     # full snapshot followed by incremental dirty rectangles.
     _navigation_module.ensure_ros_grid_subscriber_started()
@@ -1187,6 +1218,7 @@ async def _app_lifespan(_app: FastAPI):
                 _autonomy.stop()
                 await asyncio.to_thread(_autonomy.stop_thread.join, 120)
         finally:
+            catd_api.shutdown()
             _bt_readiness.close()
             _reasoning_module.shutdown_head_camera()
 
@@ -1198,11 +1230,42 @@ app = FastAPI(
     lifespan=_app_lifespan,
 )
 
+_tc_act_targets_module = _load_sibling_module("tc_act_targets", "tc_act_targets.py")
+_include_router_with_eager_routes(app, _tc_act_targets_module.router)
+
 _include_router_with_eager_routes(app, navigation_router)
 _include_router_with_eager_routes(app, navigation_spots_router)
 _include_router_with_eager_routes(app, navigation_missions_router)
 _include_router_with_eager_routes(app, bt_trees_router)
 _include_router_with_eager_routes(app, _bt_readiness_module.create_router(_bt_readiness))
+
+@app.get("/bt/run-log")
+def bt_run_log(cursor: int | None = None, inode: int | None = None):
+    """Snapshot the BT log position, or read recent diagnostics since that position."""
+    path = Path("/var/log/bt_node/current")
+    try:
+        with path.open("rb") as log:
+            end = log.seek(0, 2)
+            current_inode = os.fstat(log.fileno()).st_ino
+            detail = ""
+            if cursor is not None:
+                start = cursor if inode == current_inode and 0 <= cursor <= end else 0
+                log.seek(max(start, end - 65536))
+                warning = ""
+                for line in log.read(end - log.tell()).decode(errors="replace").splitlines():
+                    if "[bt_node]: Tree loaded and started:" in line:
+                        detail = warning = ""
+                    elif "[bt_node]:" in line:
+                        if "[ERROR]" in line or "[FATAL]" in line:
+                            detail = line.strip()
+                        elif "[WARN]" in line:
+                            warning = line.strip()
+                detail = detail or warning
+            return {"cursor": end, "inode": current_inode, "detail": detail}
+    except FileNotFoundError:
+        return {"cursor": 0, "inode": 0, "detail": ""}
+
+
 
 # Observation-only Qwen bridge; its allowlisted container is independent of Nav2.
 def _start_qwen_container():
@@ -2032,3 +2095,13 @@ async def backend_status(name: str) -> BackendStatus:
         raw_state=raw,
         services=services,
     )
+
+
+from .vitacformer_prepare import router as vitacformer_prepare_router
+app.include_router(vitacformer_prepare_router)
+
+from .cycle_home import router as cycle_home_router
+app.include_router(cycle_home_router)
+
+from . import catd_api
+app.include_router(catd_api.router)

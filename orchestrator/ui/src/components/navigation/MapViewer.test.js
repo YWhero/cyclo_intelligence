@@ -310,7 +310,7 @@ test('keeps the route order badge clear at the waypoint screen-space bottom-left
         label: 'Waypoint A',
         pose: { x: 1, y: 2, yaw: 0 },
       }]}
-      missionRouteOrder={[{ id: 'waypoint-a', order: 1 }]}
+      missionRouteOrder={[{ id: 'waypoint-a', order: 1 }, { id: 'waypoint-a', order: 2 }]}
       showMap={false}
     />,
   );
@@ -325,6 +325,9 @@ test('keeps the route order badge clear at the waypoint screen-space bottom-left
   const screenOffsetY = (0.5 - badge.center.y) * badge.scale.y;
   const expectedClearRadius = (4.4 * 0.05) + (0.34 / 2) + 0.04;
 
+  const second = mockSprites.filter((item) => item.userData.missionRouteBadge)[1];
+  expect(second.center.x - badge.center.x).toBeCloseTo(1);
+  expect(second.center.y).toBe(badge.center.y);
   expect(badge.position.x).toBe(1);
   expect(badge.position.y).toBe(2);
   expect(screenOffsetX).toBeLessThan(0);

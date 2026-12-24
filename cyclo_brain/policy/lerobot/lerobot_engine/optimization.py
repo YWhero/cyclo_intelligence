@@ -40,6 +40,8 @@ class OptimizationMixin:
         """
         mode, engine_path = self._resolve_policy_acceleration(model_path, request)
         policy_type = getattr(getattr(self._policy, "config", None), "type", "")
+        if mode != "pytorch" and getattr(self._policy.config, "tactile_expert_hidden_dim", None):
+            raise RuntimeError("TactileACT requires the PyTorch tactile encoder")
         if mode != "pytorch" and policy_type != "act":
             raise RuntimeError(f"TensorRT adapter unavailable for {policy_type!r}; no PyTorch fallback was applied")
         if policy_type == "act":

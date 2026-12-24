@@ -3856,8 +3856,8 @@ test('only appends an unused waypoint while route edit mode is active', async ()
   expect(screen.queryByRole('button', { name: /^Insert waypoint/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /^Insert .* here$/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Clear Route' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Move Waypoint A down' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Remove Waypoint A from route' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Move visit 1 down' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Remove visit 1 from route' })).not.toBeInTheDocument();
 
   // A callback captured by an older MapViewer render must not bypass the edit
   // toggle after route editing has been turned off.
@@ -3876,8 +3876,8 @@ test('only appends an unused waypoint while route edit mode is active', async ()
   expect(screen.queryByRole('button', { name: 'Add Waypoint D to route' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /^Insert waypoint/ })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Clear Route' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Move Waypoint A down' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Remove Waypoint A from route' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Move visit 1 down' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Remove visit 1 from route' })).toBeInTheDocument();
 
   // One map click appends an unused waypoint. There is no insertion-slot UI.
   act(() => {
@@ -3914,61 +3914,32 @@ test('only appends an unused waypoint while route edit mode is active', async ()
   ]);
 });
 
-test('appends an unused waypoint to a closed route without opening its loop', async () => {
-  const latestMapViewerProps = () => (
-    mockMapViewer.mock.calls[mockMapViewer.mock.calls.length - 1][0]
-  );
+test('extends a saved route after its final visit to the starting waypoint', async () => {
+  const latestMapViewerProps = () => mockMapViewer.mock.calls.at(-1)[0];
   mockPersistedRouteMission({ closed: true });
-
   await loadPersistedRouteDesign();
-  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual([
+  const savedVisits = [
     { id: 'spot_a', order: 1 },
     { id: 'spot_b', order: 2 },
     { id: 'spot_c', order: 3 },
-  ]));
-  expect(latestMapViewerProps().missionRouteClosed).toBe(true);
-  expect(latestMapViewerProps().missionRouteMode).toBe(false);
-  expect(screen.getByText('Return to Waypoint A')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Open loop' })).not.toBeInTheDocument();
+    { id: 'spot_a', order: 4 },
+  ];
+  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual(savedVisits));
+  expect(latestMapViewerProps().missionRouteClosed).toBe(false);
+  expect(screen.queryByText(/Return to /)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Clear Route' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /^Insert waypoint/ })).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: 'Edit On Map' }));
   await waitFor(() => expect(latestMapViewerProps().missionRouteMode).toBe(true));
-  expect(screen.queryByRole('button', { name: 'Add Waypoint D to route' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /^Insert waypoint/ })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Open loop' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Clear Route' })).toBeInTheDocument();
-
-  // D is appended before the closing edge, preserving A -> B -> C -> D -> A.
-  act(() => {
-    latestMapViewerProps().onMissionRouteSpotClick('spot_d');
-  });
-  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual([
-    { id: 'spot_a', order: 1 },
-    { id: 'spot_b', order: 2 },
-    { id: 'spot_c', order: 3 },
-    { id: 'spot_d', order: 4 },
-  ]));
-  expect(latestMapViewerProps().missionRouteClosed).toBe(true);
+  expect(screen.getByRole('button', { name: 'Remove visit 4 from route' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Waypoint D' }));
+  const extended = [...savedVisits, { id: 'spot_d', order: 5 }];
+  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual(extended));
   expect(latestMapViewerProps().missionRouteMode).toBe(true);
-  expect(screen.getByText('Return to Waypoint A')).toBeInTheDocument();
-
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual([
-    { id: 'spot_a', order: 1 },
-    { id: 'spot_b', order: 2 },
-    { id: 'spot_c', order: 3 },
-  ]));
-  expect(latestMapViewerProps().missionRouteClosed).toBe(true);
+  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual(savedVisits));
   fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
-  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual([
-    { id: 'spot_a', order: 1 },
-    { id: 'spot_b', order: 2 },
-    { id: 'spot_c', order: 3 },
-    { id: 'spot_d', order: 4 },
-  ]));
-  expect(latestMapViewerProps().missionRouteClosed).toBe(true);
+  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual(extended));
 });
 
 test('locks route edits while deleting a legacy waypoint and stitches the captured route', async () => {
@@ -4041,8 +4012,8 @@ test('locks route edits while deleting a legacy waypoint and stitches the captur
   // locked, and even a stale map callback cannot append D to the captured route.
   expect(screen.getByRole('button', { name: 'Edit On Map' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: /^Insert waypoint/ })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Remove Waypoint A from route' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Move Waypoint A down' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Remove visit 1 from route' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Move visit 1 down' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Clear Route' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Delete Waypoint Waypoint C' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Undo' })).toBeDisabled();
@@ -4068,7 +4039,7 @@ test('locks route edits while deleting a legacy waypoint and stitches the captur
   ]);
   expect(latestMapViewerProps().missionRouteClosed).toBe(false);
   expect(screen.getByRole('button', { name: 'Edit On Map' })).toBeEnabled();
-  expect(screen.getByRole('button', { name: 'Remove Waypoint A from route' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Remove visit 1 from route' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Clear Route' })).toBeEnabled();
 });
 
@@ -4156,29 +4127,25 @@ test('edits the mission route directly on the map', async () => {
   act(() => {
     latestMapViewerProps().onMissionRouteSpotClick('spot_b');
   });
-  await waitFor(() => expect(latestMapViewerProps().selectedMissionRouteSourceId).toBe(''));
-  expect(latestMapViewerProps().missionRouteOrder).toEqual([
+  expect(latestMapViewerProps().selectedMissionRouteSourceId).toBe('spot_b');
+  const visits = [
     { id: 'spot_b', order: 1 },
     { id: 'spot_a', order: 2 },
-  ]);
-  expect(latestMapViewerProps().missionRouteClosed).toBe(true);
-  expect(screen.getByText('closed loop')).toBeInTheDocument();
-  expect(screen.getByText('Return to Waypoint B')).toBeInTheDocument();
+    { id: 'spot_b', order: 3 },
+  ];
+  expect(latestMapViewerProps().missionRouteOrder).toEqual(visits);
+  expect(latestMapViewerProps().missionRouteClosed).toBe(false);
+  expect(screen.queryByText('closed loop')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Return to /)).not.toBeInTheDocument();
 
-  // Reordering a closed route must rotate the loop without dropping its
-  // last -> first edge.
-  fireEvent.click(screen.getByRole('button', { name: 'Move Waypoint B down' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move visit 1 down' }));
   await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual([
     { id: 'spot_a', order: 1 },
     { id: 'spot_b', order: 2 },
+    { id: 'spot_b', order: 3 },
   ]));
-  expect(latestMapViewerProps().missionRouteClosed).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Move Waypoint B up' }));
-  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual([
-    { id: 'spot_b', order: 1 },
-    { id: 'spot_a', order: 2 },
-  ]));
-  expect(latestMapViewerProps().missionRouteClosed).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Move visit 2 up' }));
+  await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual(visits));
 
   fireEvent.click(screen.getByRole('button', { name: 'Save Mission' }));
 
@@ -4216,7 +4183,7 @@ test('edits the mission route directly on the map', async () => {
 
   // The route row only removes from the route; actual spot deletion lives in
   // the Waypoints panel alone.
-  expect(screen.getByRole('button', { name: 'Remove Waypoint A from route' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Remove visit 2 from route' })).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'Delete Waypoint Waypoint A' })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Delete Waypoint Waypoint A' }));
 
@@ -4226,11 +4193,14 @@ test('edits the mission route directly on the map', async () => {
     'spot_c',
     'spot_d',
   ]));
-  expect(latestMapViewerProps().missionRouteOrder).toEqual([]);
+  expect(latestMapViewerProps().missionRouteOrder).toEqual([
+    { id: 'spot_b', order: 1 },
+    { id: 'spot_b', order: 2 },
+  ]);
   expect(latestMapViewerProps().missionRouteClosed).toBe(false);
 });
 
-test('opens a closed loop and clears the route without deleting waypoints', async () => {
+test('removes only the selected visit and clears the route without deleting waypoints', async () => {
   const latestMapViewerProps = () => (
     mockMapViewer.mock.calls[mockMapViewer.mock.calls.length - 1][0]
   );
@@ -4257,23 +4227,17 @@ test('opens a closed loop and clears the route without deleting waypoints', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Edit On Map' }));
   await waitFor(() => expect(latestMapViewerProps().missionRouteMode).toBe(true));
 
-  // Build A -> B and close the loop back to A.
   act(() => { latestMapViewerProps().onMissionRouteSpotClick('spot_a'); });
   act(() => { latestMapViewerProps().onMissionRouteSpotClick('spot_b'); });
   act(() => { latestMapViewerProps().onMissionRouteSpotClick('spot_a'); });
-  await waitFor(() => expect(latestMapViewerProps().missionRouteClosed).toBe(true));
-
-  // The closure row's remove button re-opens the loop...
-  fireEvent.click(screen.getByRole('button', { name: 'Open loop' }));
-  await waitFor(() => expect(latestMapViewerProps().missionRouteClosed).toBe(false));
+  expect(latestMapViewerProps().missionRouteClosed).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove visit 3 from route' }));
   expect(screen.queryByText(/Return to /)).not.toBeInTheDocument();
   expect(latestMapViewerProps().missionRouteOrder).toEqual([
     { id: 'spot_a', order: 1 },
     { id: 'spot_b', order: 2 },
   ]);
 
-  // ...and the open route is editable again: extend it to Waypoint C.
-  act(() => { latestMapViewerProps().onMissionRouteSpotClick('spot_b'); });
   act(() => { latestMapViewerProps().onMissionRouteSpotClick('spot_c'); });
   await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual([
     { id: 'spot_a', order: 1 },
@@ -4283,7 +4247,7 @@ test('opens a closed loop and clears the route without deleting waypoints', asyn
 
   // The route row's × takes the waypoint out of the route and stitches its
   // neighbors — without deleting the spot.
-  fireEvent.click(screen.getByRole('button', { name: 'Remove Waypoint B from route' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove visit 2 from route' }));
   await waitFor(() => expect(latestMapViewerProps().missionRouteOrder).toEqual([
     { id: 'spot_a', order: 1 },
     { id: 'spot_c', order: 2 },
@@ -5994,9 +5958,9 @@ test('lists the mission route waypoints in the run session panel', async () => {
 
   // The Run Session panel reflects the loaded route as an ordered checklist.
   const waypointList = await screen.findByRole('list', { name: 'Mission waypoints' });
-  expect(within(waypointList).getByText('Kitchen')).toBeInTheDocument();
+  expect(within(waypointList).getAllByText('Kitchen')).toHaveLength(2);
   expect(within(waypointList).getByText('Living Room')).toBeInTheDocument();
-  expect(within(waypointList).getByText('Return to Kitchen')).toBeInTheDocument();
+  expect(within(waypointList).queryByText(/Return to /)).not.toBeInTheDocument();
 });
 
 test('clears the loaded Run map and mission snapshot when navigation stops', async () => {
@@ -6412,8 +6376,9 @@ test('gates the mission run on an initial robot pose', async () => {
 
   // Both saved waypoints have empty local BTs. Run batches the outward route,
   // then sends the closing wp2 -> wp1 leg as the final navigation goal.
-  expect(latestMapViewerProps().missionRouteClosed).toBe(true);
-  expect(screen.getByText('Return to Kitchen')).toBeInTheDocument();
+  expect(latestMapViewerProps().missionRouteClosed).toBe(false);
+  expect(latestMapViewerProps().missionRouteOrder.map(visit => visit.id)).toEqual(['wp1', 'wp2', 'wp1']);
+  expect(screen.queryByText(/Return to /)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Run Mission' }));
   await waitFor(
     () => expect(sendNavigateThroughPosesGoalsAndWait).toHaveBeenCalled(),

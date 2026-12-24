@@ -5,6 +5,12 @@ Re-exports ``LeRobotEngine`` + ``create_engine`` so the Engine process
 ``getattr(mod, "create_engine")()`` keep working after the split.
 """
 
-from .engine import LeRobotEngine, create_engine
-
 __all__ = ["LeRobotEngine", "create_engine"]
+
+
+def __getattr__(name):
+    if name in __all__:
+        from .engine import LeRobotEngine, create_engine
+        globals().update(LeRobotEngine=LeRobotEngine, create_engine=create_engine)
+        return globals()[name]
+    raise AttributeError(name)

@@ -6,4 +6,8 @@
 	url = https://github.com/ROBOTIS-GIT/zenoh_ros2_sdk.git
 [submodule "cyclo_brain/policy/groot/Isaac-GR00T"]
 	path = cyclo_brain/policy/groot/Isaac-GR00T
+	url = https://github.com/DonggeonKim1012/Isaac-GR00T.git
+	branch = integrate/sh5-tactile
+[submodule "groot-standard-n17"]
+	path = cyclo_brain/policy/groot/runtime/standard_n17
 	url = https://github.com/ROBOTIS-GIT/Isaac-GR00T-n1.7.git

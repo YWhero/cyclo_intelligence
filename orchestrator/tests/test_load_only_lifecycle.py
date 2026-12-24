@@ -114,6 +114,7 @@ class Node:
         self._loaded_inference_acceleration_mode = 'pytorch'
         self._loaded_inference_acceleration_engine_path = ''
         self._loaded_inference_action_request_mode = 'async'
+        self._loaded_inference_action_chunk_size = 0
         self._loaded_inference_vla_rail_enabled = False
         self._loaded_inference_control_hz, self._loaded_inference_inference_hz = 100, 15
         self._loaded_inference_chunk_align_window_s = .3
@@ -139,6 +140,7 @@ class Node:
     def _clear_initial_pose_sync_hold_pending(self, client): pass
     def _prepare_active_initial_pose_sync_teardown(self): return None
     def _publish_inference_phase(self, phase, **kwargs): self.phases.append((phase, kwargs))
+    def _run_model_start(self, client, command, **kwargs): return client.inference_command(command, **kwargs)
     def _forward_recording(self, *args, **kwargs): return SimpleNamespace(success=True, message='ok', response=None)
     def _is_policy_already_loaded_message(self, message): return 'already loaded' in message
 
@@ -196,6 +198,35 @@ class LoadOnlyLifecycleTests(unittest.TestCase):
         self.assertFalse(self.node.backend.loaded)
         self.assertFalse(self.node.on_inference)
         self.assertEqual(self.node.phases[-1][0], PHASE.READY)
+
+    def test_inference_clear_at_idle_does_not_require_recording(self):
+        from unittest.mock import Mock
+        self.node._forward_recording = Mock(side_effect=AssertionError('Clear must not record'))
+        self.command(Request.FINISH)
+        self.node._forward_recording.assert_not_called()
+        self.assertEqual(self.node.phases[-1][0], PHASE.READY)
+
+    def test_inference_clear_cleans_resident_client_with_stale_session_flags(self):
+        from unittest.mock import Mock
+        self.command(Request.LOAD_INFERENCE)
+        self.node.on_inference = False
+        self.node._forward_recording = Mock(side_effect=AssertionError('Clear must not record'))
+        self.command(Request.FINISH)
+        self.node._forward_recording.assert_not_called()
+        self.assertFalse(self.node.backend.loaded)
+        self.assertIsNone(self.node.container_service_client)
+        self.assertEqual(self.node.phases[-1][0], PHASE.READY)
+
+    def test_inference_clear_preserves_separately_started_recording(self):
+        from unittest.mock import Mock
+        self.command(Request.LOAD_INFERENCE)
+        self.node.on_recording = True
+        self.node._forward_recording = Mock(side_effect=AssertionError('Clear must not record'))
+        self.command(Request.FINISH)
+        self.node._forward_recording.assert_not_called()
+        self.assertTrue(self.node.on_recording)
+        self.assertFalse(self.node.on_inference)
+        self.assertFalse(self.node.backend.loaded)
 
     def test_failed_hold_before_load_does_not_unload_or_start(self):
         self.node.backend.stop_ok = False

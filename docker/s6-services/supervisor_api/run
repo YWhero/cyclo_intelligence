@@ -8,6 +8,13 @@ set -e
 export PYTHONUNBUFFERED=1
 export PYTHONPATH=/opt/supervisor_api:${PYTHONPATH}
 
+# Persist the paired robot container per deployment in the mounted workspace.
+# An explicit environment override takes precedence over this local setting.
+NAVIGATION_CONTAINER_FILE="${CYCLO_NAVIGATION_DATA_DIR:-/workspace/navigation}/ai_worker_container"
+if [ -z "${CYCLO_NAVIGATION_CONTAINER:-}" ] && [ -f "${NAVIGATION_CONTAINER_FILE}" ]; then
+    export CYCLO_NAVIGATION_CONTAINER="$(tr -d '\r\n' < "${NAVIGATION_CONTAINER_FILE}")"
+fi
+
 # The Navigation grid WebSocket uses an in-process rclpy subscriber, and
 # navigation API one-shot ROS CLI commands inherit this process environment.
 # Keep these defaults here instead of Compose so runtime ROS/Zenoh settings

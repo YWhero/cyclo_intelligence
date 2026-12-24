@@ -1,3 +1,4 @@
+import GrootTtgDisplay from './GrootTtgDisplay';
 // Copyright 2025 ROBOTIS CO., LTD.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -37,7 +38,7 @@ import { inferenceChunkSizeError } from '../utils/inferenceChunks';
 import { tensorRtMode, isTensorRtMode } from '../utils/inferenceAcceleration';
 import Tooltip from './Tooltip';
 import { InferencePhase } from '../constants/taskPhases';
-import { DEFAULT_PATHS } from '../constants/paths';
+import { DEFAULT_PATHS, SSD_MODEL_SHORTCUT } from '../constants/paths';
 import {
   markLocalTaskInfoEdited,
   markInferenceTaskInfoSyncFailed,
@@ -319,8 +320,12 @@ const InferencePanel = () => {
   }, [isEditable, dispatch]);
 
   const policyBrowserPath =
-    info.serviceType === 'groot'
+    info.serviceType === 'rho'
+      ? DEFAULT_PATHS.RHO_CHECKPOINTS_PATH
+      : info.serviceType === 'groot'
       ? DEFAULT_PATHS.GROOT_CHECKPOINTS_PATH
+      : info.serviceType === 'vitacformer'
+        ? DEFAULT_PATHS.VITACFORMER_CHECKPOINTS_PATH
       : DEFAULT_PATHS.LEROBOT_CHECKPOINTS_PATH;
 
   // Update isEditable state when the disabled prop changes
@@ -480,6 +485,8 @@ const InferencePanel = () => {
       </div>
 
       <InferenceModelSelector readonly={!isEditable} />
+      {info.serviceType === 'groot' && <GrootTtgDisplay modelPath={info.policyPath || ''}
+        instruction={info.taskInstruction?.[0] || ''} running={isInferencing} />}
 
       <PolicyBackendControl
         serviceType={info.serviceType}
@@ -588,6 +595,8 @@ const InferencePanel = () => {
         </>
       )}
 
+
+
       {/* Policy Path */}
       <div className={clsx('flex', 'items-start', 'mb-2.5')}>
         <span className={clsx(classLabel, 'pt-2')}>Policy Path</span>
@@ -610,6 +619,15 @@ const InferencePanel = () => {
           </button>
         </div>
       </div>
+
+      {info.serviceType === 'vitacformer' && (
+        <div className="mb-2.5 ml-28 text-xs text-gray-500">
+          Select a run folder to load its best checkpoint, or a numbered
+          checkpoint folder to load that step. Keep the action rate at 30 Hz.
+          Task905 uses the right arm/hand; Task943 uses the left arm/hand.
+          Task905 and Task943 starting poses are available in the Pose tab.
+        </div>
+      )}
 
       {supportedTrtMode && (
         <>
@@ -816,11 +834,14 @@ const InferencePanel = () => {
         initialPath={policyBrowserPath}
         defaultPath={policyBrowserPath}
         homePath={DEFAULT_PATHS.POLICY_CHECKPOINTS_PATH}
-        shortcuts={info.serviceType === 'groot'
+        shortcuts={[
+          SSD_MODEL_SHORTCUT,
+          ...(info.serviceType === 'groot'
           ? [{ label: 'hero_groot_inference', path: '/workspace/model/groot/hero_groot_inference',
             description: 'GR00T checkpoints from hero_groot_inference' }]
           : [{ label: 'hero_act_inference', path: '/workspace/model/lerobot/hero_act_inference',
-            description: 'ACT checkpoints: 741/742/748/750/752/753 and 754/760/761/762/773' }]}
+            description: 'ACT checkpoints: 741/742/748/750/752/753 and 754/760/761/762/773' }]),
+        ]}
       />
     </div>
   );

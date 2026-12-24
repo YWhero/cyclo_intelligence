@@ -116,8 +116,9 @@ export default function RunSessionPanel({
       )}
       {showReason && (
         <div
-          className="text-xs rounded-md px-2.5 py-1.5"
+          className="min-w-0 text-xs rounded-md px-2.5 py-1.5"
           style={{
+            overflowWrap: "anywhere",
             color: runner.status === "failed" ? "var(--mc-danger)" : "var(--mc-warning)",
             backgroundColor: "var(--mc-surface-2)",
           }}
@@ -129,17 +130,12 @@ export default function RunSessionPanel({
         <ol className="grid gap-1 mt-0.5 max-h-40 overflow-y-auto" aria-label="Mission waypoints">
           {runner.progress.map((entry, index) => {
             const meta = WAYPOINT_STATE_META[entry.state] || WAYPOINT_STATE_META.pending;
-            const returnsToStart = (
-              index === runner.progress.length - 1
-              && index > 0
-              && entry.id === runner.progress[0]?.id
-            );
             return (
               <li key={`${entry.id}:${index}`} className="flex items-center gap-2 text-xs min-w-0">
                 <span className="shrink-0 font-mono" style={{ color: meta.color, width: 14 }}>{meta.mark}</span>
                 <span className="shrink-0 tabular-nums" style={{ color: MISSION_TEXT_MUTED, width: 18 }}>{index + 1}</span>
                 <span className="truncate flex-1" style={{ color: MISSION_TEXT }}>
-                  {returnsToStart ? `Return to ${entry.label}` : entry.label}
+                  {entry.label}
                   {entry.planVisit && <span className="ml-1" style={{ color: MISSION_TEXT_MUTED }}>
                     · {entry.planVisit.role}{entry.planVisit.quantity > 0 ? ` ×${entry.planVisit.quantity}` : ""}{entry.planVisit.arm_mode && entry.planVisit.arm_mode !== "none" ? ` · ${entry.planVisit.arm_mode} arms` : ""}
                   </span>}

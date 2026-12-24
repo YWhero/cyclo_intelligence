@@ -22,6 +22,7 @@ import {
   STAGE_AUTHORING,
   STAGE_MAPPING,
   STAGE_NAVIGATE,
+  STAGE_RUN,
   normalizeWorkspaceStage,
 } from "../../../mapWorkspace/lib/stages";
 import StageHeader from "../../../mapWorkspace/components/workspace/StageHeader";
@@ -46,7 +47,7 @@ export default function MissionStageChrome({
         {stage === STAGE_AUTHORING ? (!waypointBtLayer ? (
           <DesignStageSidebar {...sidebar.design} />
         ) : null) : mappingEditorActive ? null : (
-          <aside className={`min-h-0 grid gap-4 overflow-auto p-4 content-start ${stage === STAGE_MAPPING ? "auto-rows-max" : ""}`}>
+          <aside className={`min-h-0 grid gap-4 overflow-auto p-4 content-start ${stage === STAGE_MAPPING || stage === STAGE_RUN ? "auto-rows-max" : ""}`}>
             {stage === STAGE_MAPPING ? (
               <MappingStageSidebar {...sidebar.mapping} />
             ) : stage === STAGE_NAVIGATE ? (

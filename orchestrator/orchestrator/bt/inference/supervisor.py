@@ -39,6 +39,7 @@ class InferenceSupervisor:
         self.verified = False
         self.publish_to_robot = False
         self.instruction = ''
+        self.model_path = ''
         self.sync_until = 0.0
         self._group = ReentrantCallbackGroup()
         self._revoked_requests = []
@@ -118,6 +119,7 @@ class InferenceSupervisor:
             self.verified = True
         elif command == LOAD:
             self.loaded = True
+            self.model_path = request.model_path
             self.publish_to_robot = request.publish_to_robot
             self.instruction = request.task_instruction
         elif command == START:
@@ -132,6 +134,7 @@ class InferenceSupervisor:
             self.motion_uncertain = False
         elif command == UNLOAD:
             self.loaded = self.running = False
+            self.model_path = ''
         return True
 
     def _settle_motion(self):

@@ -31,6 +31,89 @@ def _install_stub(name: str, **attrs) -> types.ModuleType:
 
 
 class GR00TEngineFactoryTests(unittest.TestCase):
+    def _tactile_snapshot_engine(self):
+        module, engine, snapshot = self._atomic_snapshot_engine()
+        engine.robot_info['tactile_states'] = {'tactile_left': 'left_hand_pressure', 'tactile_right': 'right_hand_pressure'}
+        snapshot['sensors'] = {name: np.arange(45, dtype=np.float32) + i * 20
+                               for i, name in enumerate(engine.robot_info['tactile_states'].values())}
+        for key, name in engine.robot_info['tactile_states'].items():
+            engine.policy_info['state'].append(key)
+            engine.policy.processor.state_action_processor.norm_params['new_embodiment']['state'][key] = {'dim': np.array(45)}
+            stamp = snapshot['timing']['snapshot_read_monotonic_s'] - .08
+            snapshot['timing']['sensor_received_monotonic_s']['sensor:' + name] = stamp
+            snapshot['timing']['sensor_age_s']['sensor:' + name] = .08
+        return module, engine, snapshot
+
+    def test_tactile_snapshot_reaches_policy_with_raw_batched_state(self):
+        _module, engine, snapshot = self._tactile_snapshot_engine()
+        result = engine.get_action_chunk(types.SimpleNamespace(task_instruction='pick'))
+        self.assertTrue(result['success'], result)
+        observed = engine.policy.get_action.call_args.args[0]
+        for key, name in engine.robot_info['tactile_states'].items():
+            self.assertEqual(observed['state'][key].shape, (1, 1, 45))
+            np.testing.assert_array_equal(observed['state'][key][0, 0], snapshot['sensors'][name])
+        self.assertEqual(engine.robot.get_observation_snapshot.call_args.kwargs['sensor_names'],
+                         ['left_hand_pressure', 'right_hand_pressure'])
+
+    def test_tactile_invalid_or_stale_observation_never_calls_policy(self):
+        for invalid in ('missing', 'width', 'nan', 'stale'):
+            with self.subTest(invalid=invalid):
+                _module, engine, snapshot = self._tactile_snapshot_engine()
+                if invalid == 'missing': snapshot['sensors'].pop('left_hand_pressure')
+                if invalid == 'width': snapshot['sensors']['left_hand_pressure'] = np.zeros(44)
+                if invalid == 'nan': snapshot['sensors']['left_hand_pressure'][0] = np.nan
+                if invalid == 'stale':
+                    name = 'sensor:left_hand_pressure'
+                    snapshot['timing']['sensor_received_monotonic_s'][name] -= 5
+                    snapshot['timing']['sensor_age_s'][name] += 5
+                result = engine.get_action_chunk(types.SimpleNamespace(task_instruction='pick'))
+                self.assertFalse(result['success'], result)
+                engine.policy.get_action.assert_not_called()
+
+    def test_tactile_robot_mapping_is_opt_in_and_checks_model_shape(self):
+        module, engine, _images, _joints = self._right_arm_engine()
+        robot = types.SimpleNamespace(_config={'cameras': {}}, camera_names=[], joint_group_names=[])
+        with mock.patch.object(module, 'RobotClient', return_value=robot) as factory:
+            engine.init_robot_info('ffw_sh5_rev1')
+            factory.assert_called_once_with('ffw_sh5_rev1')
+            factory.reset_mock()
+            engine.policy.processor.use_tactile = True
+            engine.policy.processor.tactile_state_keys = ['tactile_left', 'tactile_right']
+            engine.policy.processor.tactile_input_shape = (2, 5, 9)
+            engine.init_robot_info('ffw_sh5_rev1')
+            factory.assert_called_once_with('ffw_sh5_rev1', tactile_names=['left_hand_pressure', 'right_hand_pressure'])
+            engine.policy.processor.tactile_input_shape = (2, 5, 8)
+            with self.assertRaisesRegex(RuntimeError, 'ordered left/right'):
+                engine.init_robot_info('ffw_sh5_rev1')
+
+    def test_guided_rejects_standard_trt_before_loading(self):
+        module, _, _, _ = self._right_arm_engine()
+        engine = module.GR00TInference(guided=True)
+        request = types.SimpleNamespace(model_path="/unused", robot_type="ffw_sh5_rev1",
+                                        acceleration_mode="tensorrt_dit")
+        with mock.patch.object(engine, "load_checkpoint") as load:
+            result = engine.load_policy(request)
+        self.assertFalse(result["success"])
+        self.assertIn("GuidedVLA requires PyTorch", result["message"])
+        load.assert_not_called()
+
+    def test_load_automatically_selects_tactile_from_checkpoint_config(self):
+        module, _engine, _images, _joints = self._right_arm_engine()
+        _install_stub('runtime.cached_cosmos_processor', cached_cosmos_processor=nullcontext)
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as root:
+                Path(root, 'config.json').write_text(json.dumps({'use_tactile': enabled}))
+                engine = module.create_engine()
+                with mock.patch.object(sys.modules['gr00t.policy.gr00t_policy'], 'Gr00tPolicy', return_value=object()) as loader, \
+                     mock.patch.object(engine, '_sync_hf_token_for_gated_backbones'), \
+                     mock.patch.object(engine, 'init_policy_info'), \
+                     mock.patch.object(engine, 'init_robot_info'), \
+                     mock.patch.object(engine, '_validate_robot_contract'), \
+                     mock.patch.object(engine, '_wait_for_model_observation'):
+                    result = engine.load_policy(types.SimpleNamespace(model_path=root, robot_type='ffw_sh5_rev1'))
+                self.assertTrue(result['success'], result)
+                self.assertEqual(loader.call_args.kwargs.get('use_tactile', False), enabled)
+
     def test_output_action_config_selects_right_decoded_chunk_without_changing_model(self):
         _module, engine, _images, _joints = self._right_arm_engine()
         action_config = engine.policy.modality_configs["action"]
@@ -301,13 +384,13 @@ class GR00TEngineFactoryTests(unittest.TestCase):
             build_engine=lambda **kwargs: Path(kwargs['engine_path']).write_bytes(b'new'),
             derive_shapes_with_hint=lambda *_args, **_kwargs: ({}, {}, {}),
         )
-        module.TensorRTDiTWrapper = (
+        sys.modules['scripts.deployment.standalone_inference_script'].TensorRTDiTWrapper = (
             lambda _path: lambda **_kwargs: Tensor([[-1., -2.]])
         )
         with tempfile.TemporaryDirectory() as tempdir:
             engine_path = Path(tempdir) / 'existing.trt'
             engine_path.write_bytes(b'previous verified engine')
-            with mock.patch.object(module, 'DiTInputCapture', return_value=capture):
+            with mock.patch.object(sys.modules['scripts.deployment.export_onnx_n1d7'], 'DiTInputCapture', return_value=capture):
                 with self.assertRaisesRegex(RuntimeError, 'verification failed'):
                     module.build_trt_engine(policy, {}, str(engine_path))
             self.assertEqual(engine_path.read_bytes(), b'previous verified engine')
@@ -378,6 +461,15 @@ class GR00TEngineFactoryTests(unittest.TestCase):
         engine.robot.get_images.assert_called_once_with(format="rgb")
         engine.preprocess.assert_called_once_with({"cam": "rgb"}, {"arm": "state"}, "pick")
         engine.policy.get_action.assert_called_once_with({"observation": True})
+        self.assertNotIn("time_to_goal", result["timing"])
+        engine.policy.get_action.return_value = (
+            {"arm": "actions"},
+            {"time_to_goal": np.array([[31.5]], dtype=np.float32), "time_to_goal_unit": "frames"},
+        )
+        ttg_result = engine.get_action_chunk(types.SimpleNamespace(task_instruction="pick"))
+        self.assertTrue(ttg_result["success"])
+        self.assertEqual(ttg_result["timing"]["time_to_goal"], [[31.5]])
+        self.assertEqual(ttg_result["timing"]["time_to_goal_unit"], "frames")
 
     def _atomic_snapshot_engine(self):
         module, engine, images, joints = self._right_arm_engine()

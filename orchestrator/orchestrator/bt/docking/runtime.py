@@ -1,4 +1,5 @@
 """ROS transport and lifecycle for local, image-feedback ArUco docking."""
+from collections import deque
 import json
 import math
 import threading
@@ -21,17 +22,29 @@ from tf2_ros import Buffer, TransformListener
 
 from .rectification import DockRectifier
 from .diagnostics import DockDiagnostics, feedback_problem
+from .feedback import DockTransformListener
 from .core import dock_error, velocity, obstacle_in_motion
 from .vision import MarkerDetector, transform_pose
 
 _LEASE = threading.Lock()
+_IMAGE_LIMIT = .5
+_MIN_ANALYSIS_BUDGET = .03
+_MAX_ANALYSIS_BUDGET = .12
 
 
 def stamp_seconds(stamp):
     return stamp.sec + stamp.nanosec * 1e-9
 
 
+def image_key(frame):
+    stamp = frame.header.stamp
+    return stamp.sec, stamp.nanosec
+
+
 class DockRuntime:
+    uses_camera = True
+    analysis_budget = _MIN_ANALYSIS_BUDGET
+
     def __init__(self, node, marker_id, marker_size, config, image_topic, camera_info_topic,
                  cmd_vel_topic, scan_topic, odom_topic, base_frame, image_mode="raw", footprint_profile="circle", camera_profile=None):
         self.node, self.config, self.base_frame = node, config, base_frame
@@ -52,14 +65,18 @@ class DockRuntime:
         self.thread = None
         self.result = None
         self.message = ''
-        self.frame = self.info = self.scan = self.odom = self.clock = None
+        # Keep a bounded window of camera frames while the head/lift TF catches up.
+        self.images = deque(maxlen=10)
+        self.updated = threading.Event()
+        self.analysis_times = deque(maxlen=8)
+        self.info = self.scan = self.odom = self.clock = None
         self.frame_at = self.scan_at = self.odom_at = self.clock_at = 0.
         self.nav_active = False
         self.nav_received = False
         self.last_command = 0.
         self.leased = False
         self.buffer = Buffer(cache_time=Duration(seconds=5))
-        self.listener = TransformListener(self.buffer, node, spin_thread=False)
+        self.listener = None if self.uses_camera else TransformListener(self.buffer, node, spin_thread=False)
         self.pub = node.create_publisher(Twist, cmd_vel_topic, 10)
         self.status_pub = node.create_publisher(String, '/bt/aruco_docking/status', 10)
         self.preview_pub = node.create_publisher(Image, '/bt/aruco_docking/debug_image', 1)
@@ -77,9 +94,53 @@ class DockRuntime:
 
     def on_image(self, message):
         with self.lock:
-            if self.frame and message.header.stamp == self.frame.header.stamp:
+            if self.paused.is_set() or self.halt.is_set():
                 return
-            self.frame, self.frame_at = message, time.monotonic()
+            stamp = message.header.stamp
+            if not (stamp.sec or stamp.nanosec):
+                return
+            if self.images and stamp == self.images[-1].header.stamp:
+                return
+            self.frame_at = time.monotonic()
+            self.images.append(message)
+            self.updated.set()
+
+    def synchronized_image(self, images, previous):
+        """Prefer the newest unprocessed image with TF at its acquisition time."""
+        self.wait_reason = None
+        for frame in sorted(images, key=image_key, reverse=True):
+            stamp = frame.header.stamp
+            key = (stamp.sec, stamp.nanosec)
+            if previous is not None and key <= previous:
+                continue
+            # TF interprets time zero as "latest", which is unsafe for a moving head.
+            if key == (0, 0):
+                continue
+            age = self.source_age(stamp)
+            if not -.05 <= age <= _IMAGE_LIMIT:
+                continue
+            if age + self.analysis_budget > _IMAGE_LIMIT:
+                self.wait_reason = self.wait_reason or 'Insufficient image lifetime for detection'
+                break
+            if not frame.header.frame_id:
+                raise ValueError('Missing camera frame_id')
+            if self.buffer.can_transform(self.base_frame, frame.header.frame_id, Time.from_msg(stamp)):
+                return frame
+            self.wait_reason = 'Waiting for camera TF at image timestamp'
+        return None
+
+    def next_image(self, previous):
+        deadline = time.monotonic() + .05
+        while not self.halt.is_set() and not self.paused.is_set():
+            self.updated.clear()
+            with self.lock:
+                images = tuple(self.images)
+            frame = self.synchronized_image(images, previous)
+            remaining = deadline - time.monotonic()
+            if frame is not None or remaining <= 0:
+                return frame
+            self.updated.wait(remaining)
+        return None
 
     def on_info(self, message):
         with self.lock: self.info = message
@@ -98,16 +159,17 @@ class DockRuntime:
             self.nav_active = any(s.status in (1,2,3) for s in message.status_list)
             self.nav_received = True
 
-    def source_fresh(self, stamp):
+    def source_age(self, stamp):
         seconds = stamp_seconds(stamp)
         # Sim image stamps require a progressing /clock; do not compare to host wall time.
         if self.clock is not None:
             if time.monotonic()-self.clock_at > .5:
-                return False
-            age = self.clock-seconds
-        else:
-            age = time.time()-seconds
-        return -.05 <= age <= .5
+                return math.inf
+            return self.clock-seconds
+        return time.time()-seconds
+
+    def source_fresh(self, stamp):
+        return -.05 <= self.source_age(stamp) <= .5
 
     def publish(self, command):
         # Stop/Pause and velocity publication share this lock: no command after Stop.
@@ -136,12 +198,25 @@ class DockRuntime:
         if not _LEASE.acquire(blocking=False):
             raise RuntimeError('Another ArUco docking action owns the base')
         self.leased = True
-        self.thread = threading.Thread(target=self.run, daemon=True)
-        self.thread.start()
+        try:
+            if self.uses_camera:
+                self.listener = DockTransformListener(self.buffer, self.node.context, self.updated)
+                self.diagnostics.start(self.preview, self.node.get_logger())
+            self.thread = threading.Thread(target=self.run, daemon=True)
+            self.thread.start()
+        except Exception:
+            self.thread = None
+            self.leased = False
+            _LEASE.release()
+            raise
 
     def tf(self, frame, stamp):
         if not frame:
             raise ValueError('Missing sensor frame_id')
+        if self.uses_camera:
+            if not (stamp.sec or stamp.nanosec):
+                raise ValueError('Missing sensor timestamp')
+            return self.buffer.lookup_transform(self.base_frame, frame, Time.from_msg(stamp)).transform
         return self.buffer.lookup_transform(self.base_frame, frame, Time.from_msg(stamp),
                                             timeout=Duration(seconds=.12)).transform
 
@@ -163,31 +238,40 @@ class DockRuntime:
         return points[:2].T
 
     def analyze(self, frame, info, scan):
-        raw, rectified = None, None
+        started = time.monotonic()
+        raw = rectified = intrinsic = None
         details = {'image_stamp_s': stamp_seconds(frame.header.stamp),
                    'frame_id': frame.header.frame_id,
-                   'camera': {'width': info.width, 'height': info.height,
-                              'K': list(info.k), 'D': list(info.d), 'R': list(info.r), 'P': list(info.p)}}
+                   'image_age_at_start_s': self.source_age(frame.header.stamp),
+                   'analysis_budget_s': self.analysis_budget}
         self.detector.diagnostics = {'reason': 'not_run'}
         try:
+            if not -.05 <= details['image_age_at_start_s'] <= _IMAGE_LIMIT - self.analysis_budget:
+                raise ValueError('Insufficient image lifetime for detection')
+            transform = self.tf(frame.header.frame_id, frame.header.stamp)
             raw = self.bridge.imgmsg_to_cv2(frame, desired_encoding='mono8')
             rectified, intrinsic, optical_from_rectified = self.rectifier.prepare(raw, info)
             if self.camera_profile is not None:
                 from .camera import detection_image
                 rectified, intrinsic = detection_image(rectified, intrinsic, self.camera_profile)
             details['detection_resolution'] = [rectified.shape[1], rectified.shape[0]]
-            details['detection_K'] = intrinsic.tolist()
-            result = self.analyze_rectified(frame, info, scan, rectified, intrinsic, optical_from_rectified)
+            result = self.analyze_rectified(frame, info, scan, rectified, intrinsic, optical_from_rectified, transform)
             details.update(error=list(result[0]), command=list(result[1]), settled=bool(result[2]))
             return result
         except Exception as exc:
             details['error_message'] = str(exc)
             raise
         finally:
+            elapsed = time.monotonic() - started
+            details['analysis_s'] = elapsed
+            if self.detector.diagnostics.get('reason') == 'accepted':
+                self.analysis_times.append(elapsed)
+                self.analysis_budget = min(_MAX_ANALYSIS_BUDGET,
+                                           max(_MIN_ANALYSIS_BUDGET, max(self.analysis_times) + .005))
             details['detection'] = self.detector.diagnostics
-            self.diagnostics.record(details, raw, rectified)
+            self.diagnostics.record(details, raw, rectified, info=info, intrinsic=intrinsic, header=frame.header)
 
-    def analyze_rectified(self, frame, info, scan, gray, intrinsic, optical_from_rectified):
+    def analyze_rectified(self, frame, info, scan, gray, intrinsic, optical_from_rectified, transform):
         if (frame.width,frame.height) != (info.width,info.height) or frame.header.frame_id != info.header.frame_id:
             raise ValueError('Image and CameraInfo dimensions/frame do not match')
         if not self.source_fresh(frame.header.stamp):
@@ -198,20 +282,24 @@ class DockRuntime:
             raise ValueError(f"Marker {self.detector.marker_id}: {detail['reason']}; "
                              f"detected_ids={detail.get('detected_ids', [])}, "
                              f"min_edge_px={detail.get('min_edge_px')}, rms_px={detail.get('reprojection_rms_px')}")
-        position, normal, pixels, rms = detection
+        position, normal, _, _ = detection
         position = optical_from_rectified @ position
         normal = optical_from_rectified @ normal
-        position, normal = transform_pose(self.tf(frame.header.frame_id, frame.header.stamp), position, normal)
+        position, normal = transform_pose(transform, position, normal)
         error = dock_error(position, normal, self.config.distance)
         command, settled = velocity(error, self.config)
         self.check_obstacles(scan, command)
+        return error, command, settled
+
+    def preview(self, gray, header, corners, error):
+        if not self.preview_pub.get_subscription_count():
+            return
         preview = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
-        cv2.polylines(preview, [pixels.astype(np.int32)], True, (0,255,0), 2)
+        cv2.polylines(preview, [np.asarray(corners, dtype=np.int32)], True, (0,255,0), 2)
         cv2.putText(preview, f'ID {self.detector.marker_id}  xy={math.hypot(*error[:2]):.3f}m yaw={error[2]:.3f}',
                     (12,30), cv2.FONT_HERSHEY_SIMPLEX, .6, (0,255,0), 2)
-        message = self.bridge.cv2_to_imgmsg(preview, encoding='bgr8'); message.header = frame.header
+        message = self.bridge.cv2_to_imgmsg(preview, encoding='bgr8'); message.header = header
         self.preview_pub.publish(message)
-        return error, command, settled
 
     def check_obstacles(self, scan, command):
         points = self.scan_points(scan)
@@ -240,29 +328,36 @@ class DockRuntime:
                 last_loop = now
                 if now-started > self.config.timeout:
                     raise TimeoutError('Docking timed out: '+self.message)
-                with self.lock:
-                    frame, info, scan, odom = self.frame, self.info, self.scan, self.odom
-                    ages = [now-self.frame_at, now-self.scan_at, now-self.odom_at]
-                    nav_active = self.nav_active
-                if nav_active:
+                if self.nav_active:
                     raise RuntimeError('Navigation goal active; stop Navigation before docking')
+                ages = None
                 try:
+                    frame = self.next_image(previous)
+                    if self.halt.is_set() or self.paused.is_set():
+                        continue
+                    with self.lock:
+                        now = time.monotonic()
+                        latest = self.images[-1] if self.images else None
+                        info, scan, odom = self.info, self.scan, self.odom
+                        ages = [now-self.frame_at, now-self.scan_at, now-self.odom_at]
                     if self.node.count_publishers('/navigate_to_pose/_action/status') and not self.nav_received:
                         raise ValueError('Waiting for latched Navigation status')
-                    problem = feedback_problem(frame, info, scan, odom, ages)
+                    problem = feedback_problem(latest, info, scan, odom, ages)
                     if problem:
                         raise ValueError('Waiting for fresh docking feedback: ' + problem)
                     if not self.source_fresh(odom.header.stamp):
                         raise ValueError('Odometry timestamp is stale')
-                    key = (frame.header.stamp.sec,frame.header.stamp.nanosec)
-                    if key == previous:
-                        if now-last_good > .25: self.publish((0.,0.,0.))
+                    if frame is None:
+                        if self.wait_reason or now-last_good > .25:
+                            raise ValueError(self.wait_reason or 'Waiting for a new, fresh camera image')
                         continue
-                    previous = key
+                    previous = image_key(frame)
                     error, command, settled = self.analyze(frame, info, scan)
                     # Never publish a command based on data that became stale during inference.
                     if not self.source_fresh(frame.header.stamp):
                         raise ValueError('Frame expired during detection')
+                    if not self.source_fresh(scan.header.stamp) or not self.source_fresh(odom.header.stamp):
+                        raise ValueError('Scan or odometry expired during detection')
                     last_good = time.monotonic()
                     self.message = ''
                     self.publish(command)
@@ -278,9 +373,6 @@ class DockRuntime:
                     else: stable_at, stable_count = None, 0
                     if now-last_status > .25:
                         self.status('settling' if settled else 'docking', error=error); last_status = now
-                except (ValueError, LookupError) as exc:
-                    self.message = str(exc); self.publish((0.,0.,0.)); stable_at, stable_count = None, 0
-                    self.diagnostics.record({'feedback_error': self.message, 'sensor_receipt_age_s': ages})
                 except Exception as exc:
                     # TF may arrive after the camera callback; retry only until the loss deadline.
                     self.message = str(exc); self.publish((0.,0.,0.)); stable_at, stable_count = None, 0
@@ -305,7 +397,11 @@ class DockRuntime:
 
     def pause(self):
         if self.thread is None or self.result is not None: return
-        with self.lock: self.paused.set(); self.publish((0.,0.,0.))
+        with self.lock:
+            self.paused.set()
+            self.images.clear()
+            self.updated.set()
+            self.publish((0.,0.,0.))
         started = time.monotonic()
         while time.monotonic()-started < 3.:
             with self.lock:
@@ -320,10 +416,16 @@ class DockRuntime:
 
     def close(self):
         with self.lock: self.halt.set(); self.publish((0.,0.,0.))
+        self.updated.set()
         if self.thread: self.thread.join(timeout=3.)
         if self.thread and self.thread.is_alive():
             raise RuntimeError('Docking worker did not stop')
         self.node.destroy_timer(self.watchdog)
         for sub in self.subs: self.node.destroy_subscription(sub)
-        self.listener.unregister()
+        if self.uses_camera:
+            if self.listener is not None:
+                self.listener.close()
+            self.diagnostics.close()
+        else:
+            self.listener.unregister()
         for pub in (self.pub,self.status_pub,self.preview_pub): self.node.destroy_publisher(pub)

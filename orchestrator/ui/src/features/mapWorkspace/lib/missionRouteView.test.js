@@ -48,7 +48,7 @@ test("derives an open route and its display order", () => {
   expect(view.closed).toBe(false);
 });
 
-test("keeps the repeated starting waypoint only in a closed route execution", () => {
+test("shows the last visit to the start of a legacy route in both Design and Run", () => {
   const view = deriveMissionRouteView({
     spots,
     flowNodes,
@@ -59,9 +59,9 @@ test("keeps the repeated starting waypoint only in a closed route execution", ()
     ],
   });
 
-  expect(view.orderedSpots.map((spot) => spot.id)).toEqual(["a", "b", "c"]);
+  expect(view.orderedSpots.map((spot) => spot.id)).toEqual(["a", "b", "c", "a"]);
   expect(view.executionSpots.map((spot) => spot.id)).toEqual(["a", "b", "c", "a"]);
-  expect(view.closed).toBe(true);
+  expect(view.closed).toBe(false);
 });
 
 test("uses the selected source as the one-node authoring route", () => {
@@ -136,7 +136,7 @@ test("preserves repeated intermediate visits through save and load", () => {
   const stored = serializeMissionFlow(flowNodes, edges);
   const loaded = normalizeMissionFlow(spots, stored);
   const view = deriveMissionRouteView({ spots, flowNodes: loaded.nodes, flowEdges: loaded.edges });
-  expect(view.orderedSpots.map((spot) => spot.id)).toEqual(["a", "b", "c", "b", "c"]);
+  expect(view.orderedSpots.map((spot) => spot.id)).toEqual(["a", "b", "c", "b", "c", "a"]);
   expect(view.executionSpots.map((spot) => spot.id)).toEqual(["a", "b", "c", "b", "c", "a"]);
-  expect(view.closed).toBe(true);
+  expect(view.closed).toBe(false);
 });

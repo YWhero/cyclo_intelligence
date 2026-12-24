@@ -133,3 +133,22 @@ class InferenceRequesterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TtgRequesterIntegrationTests(unittest.TestCase):
+    def test_prediction_is_published_for_loaded_model_and_cleared_on_unload(self):
+        from types import SimpleNamespace
+        client = FakeEngineClient([
+            EngineCommandResponse(success=True, seq_id=1),
+            EngineCommandResponse(success=True, seq_id=2, timing_json='{"time_to_goal": [[90]], "time_to_goal_unit": "frames"}'),
+            EngineCommandResponse(success=True, seq_id=3),
+        ])
+        requester = InferenceRequester(client)
+        requester.load_policy(SimpleNamespace(model_path='/ttg-model', inference_hz=30))
+        requester.get_action('pick')
+        sample = requester.ttg.snapshot()
+        self.assertEqual(sample['model_path'], '/ttg-model')
+        self.assertEqual(sample['instruction'], 'pick')
+        self.assertEqual(sample['frames'], 90)
+        self.assertEqual(sample['seconds'], 3)
+        requester.unload_policy()
+        self.assertFalse(requester.ttg.snapshot()['available'])

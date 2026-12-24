@@ -51,6 +51,71 @@ RobotClient = robot_client_impl.RobotClient
 
 
 class InitialPoseSyncCommandTest(unittest.TestCase):
+    @staticmethod
+    def _pressure_message(side='l', reverse=False):
+        sensors = []
+        for i in range(1, 6):
+            pairs = [(f'Present Pressure {j}', i * 20 + j) for j in range(1, 10)]
+            if reverse:
+                pairs.reverse()
+            sensors.append(SimpleNamespace(sensor_name=f'finger_{side}_sensor{i}',
+                                           pressure_names=[k for k, _ in pairs],
+                                           pressure_values=[v for _, v in pairs]))
+        return SimpleNamespace(sensors=list(reversed(sensors)) if reverse else sensors)
+
+    def test_tactile_subscriptions_are_explicit_and_closed(self):
+        subscribers = []
+        def subscribe(**kwargs):
+            sub = SimpleNamespace(close=mock.Mock(), **kwargs)
+            subscribers.append(sub)
+            return sub
+        with mock.patch.object(robot_client_impl, 'ROS2Subscriber', side_effect=subscribe), \
+             mock.patch.object(RobotClient, '_tactile_subscriber_kwargs', return_value={}) as wire:
+            ordinary = RobotClient('ffw_sh5_rev1')
+            self.assertFalse(any('finger_pressures' in s.topic for s in subscribers))
+            wire.assert_not_called()
+            ordinary.close()
+            subscribers.clear()
+            tactile = RobotClient('ffw_sh5_rev1', tactile_names=['left_hand_pressure', 'right_hand_pressure'])
+            self.assertEqual({s.topic for s in subscribers if 'finger_pressures' in s.topic},
+                             {'/left_hand/finger_pressures', '/right_hand/finger_pressures'})
+            wire.assert_called_once()
+            tactile.close()
+            for sub in subscribers:
+                sub.close.assert_called_once()
+        with mock.patch.object(RobotClient, '_init_subscriptions') as init:
+            with self.assertRaisesRegex(ValueError, 'Missing tactile'):
+                RobotClient('ffw_sg2_rev1', tactile_names=['left_hand_pressure'])
+            init.assert_not_called()
+
+    def test_tactile_names_define_order_and_raw_values_are_preserved(self):
+        for side in ('l', 'r'):
+            expected = np.asarray([i * 20 + j for i in range(1, 6) for j in range(1, 10)], dtype=np.float32)
+            np.testing.assert_array_equal(RobotClient._parse_hand_pressures(self._pressure_message(side, True), side), expected)
+            np.testing.assert_array_equal(RobotClient._parse_hand_pressures(self._pressure_message(side), side), expected)
+
+    def test_invalid_tactile_frames_invalidate_cached_observation(self):
+        with mock.patch.object(RobotClient, '_init_subscriptions'):
+            client = RobotClient('ffw_sh5_rev1', tactile_names=['left_hand_pressure'])
+        name = 'left_hand_pressure'
+        for invalid in ('sensor_name', 'duplicate', 'width', 'nan'):
+            with self.subTest(invalid=invalid):
+                client._update_sensor(name, self._pressure_message())
+                snap = client.get_observation_snapshot(camera_names=[], joint_groups=[], sensor_names=[name])
+                self.assertEqual(snap['sensors'][name].shape, (45,))
+                self.assertIn('sensor:' + name, snap['timing']['sensor_age_s'])
+                snap['sensors'][name][:] = -10
+                self.assertTrue((client._sensors[name]['pressures'] > 0).all())
+                bad = self._pressure_message()
+                if invalid == 'sensor_name': bad.sensors[0].sensor_name = 'unknown'
+                if invalid == 'duplicate': bad.sensors[0].pressure_names[0] = bad.sensors[0].pressure_names[1]
+                if invalid == 'width': bad.sensors[0].pressure_values.pop()
+                if invalid == 'nan': bad.sensors[0].pressure_values[0] = float('nan')
+                client._update_sensor(name, bad)
+                with self.assertRaisesRegex(RuntimeError, 'sensor:left_hand_pressure'):
+                    client.get_observation_snapshot(camera_names=[], joint_groups=[], sensor_names=[name])
+        client.close()
+
     def test_limiter_feedback_is_fresh_and_preserves_selected_action_order(self):
         client = self._make_client('ffw_sg2_rev1')
         now = time.monotonic()

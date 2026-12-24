@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import FileBrowserModal from './FileBrowserModal';
+import BtParameterPanel from '../features/btEditor/parameters/BtParameterPanel';
 
 jest.mock('./FileBrowser', () => ({ initialPath, onDirectorySelect, onPathChange }) => (
   <div data-testid="browser" data-path={initialPath}>
@@ -32,4 +33,19 @@ test('reopening resets navigation to the requested initial path', () => {
   rerender(<FileBrowserModal {...props} isOpen />);
   expect(screen.getByTestId('browser')).toHaveAttribute('data-path','/workspace/model/groot');
   expect(screen.queryByText('/workspace/model/groot/nested')).not.toBeInTheDocument();
+});
+
+test('Autonomy Studio SendCommand LOAD commits the selected SSD checkpoint path', () => {
+  const onParamChange = jest.fn();
+  const params = { command: 'LOAD', model: 'groot:n17', policy_path: '' };
+  const nodes = [{ id: 'load', data: { nodeType: 'SendCommand', label: 'Load model', params } }];
+  render(<BtParameterPanel variant="autonomy-studio" nodes={nodes} selectedNodeId="load" onParamChange={onParamChange} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Browse for policy model folder' }));
+  expect(screen.getByTestId('browser')).toHaveAttribute('data-path', '/workspace/model/groot');
+  fireEvent.click(screen.getByRole('button', { name: '/mnt/ssd/models' }));
+  expect(screen.getByTestId('browser')).toHaveAttribute('data-path', '/mnt/ssd/models');
+  fireEvent.click(screen.getByRole('button', { name: 'Choose checkpoint' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+  expect(onParamChange).toHaveBeenCalledWith('load', 'policy_path', '/mnt/ssd/models/checkpoint');
+  expect(screen.getByDisplayValue('/mnt/ssd/models/checkpoint')).toBeInTheDocument();
 });

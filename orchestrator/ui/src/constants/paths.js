@@ -27,6 +27,10 @@ const LEROBOT_OUTPUTS_PATH =
 
 const DOT_CACHE_PATH = '/root/.cache';
 
+export const SSD_MODEL_SHORTCUT = {
+  label: '/mnt/ssd/models', path: '/mnt/ssd/models', description: 'Shared SSD model checkpoints',
+};
+
 export const DEFAULT_PATHS = {
   // Base paths
   BASE_WORKSPACE: BASE_WORKSPACE_PATH,
@@ -34,8 +38,10 @@ export const DEFAULT_PATHS = {
 
   // File browser defaults
   POLICY_MODEL_PATH: `${LEROBOT_OUTPUTS_PATH}/train/`,
+  RHO_CHECKPOINTS_PATH: '/workspace/model/rho/RHO-SH5-Task905-943-Tactile-25477',
   POLICY_CHECKPOINTS_PATH: '/workspace/model',
   LEROBOT_CHECKPOINTS_PATH: '/workspace/model/lerobot',
+  VITACFORMER_CHECKPOINTS_PATH: '/workspace/model/lerobot',
   GROOT_CHECKPOINTS_PATH: '/workspace/model/groot',
   DATASET_PATH: `${DOT_CACHE_PATH}/huggingface/lerobot/`,
   ROSBAG2_PATH: '/workspace/rosbag2/',

@@ -1,5 +1,6 @@
 """Exercise the production observer with fake feedback; never start ROS or a robot."""
 import importlib.util
+import json
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
@@ -18,6 +19,9 @@ def runtime(monkeypatch):
     qos = ModuleType('rclpy.qos')
     qos.QoSProfile = lambda **kwargs: kwargs
     qos.ReliabilityPolicy = SimpleNamespace(RELIABLE='reliable', BEST_EFFORT='best_effort')
+    string_msg = ModuleType('std_msgs.msg')
+    string_msg.String = object
+    monkeypatch.setitem(sys.modules, 'std_msgs.msg', string_msg)
     sensor = ModuleType('sensor_msgs.msg')
     sensor.JointState = object
     monkeypatch.setitem(sys.modules, 'rclpy.qos', qos)
@@ -26,7 +30,7 @@ def runtime(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     clock = SimpleNamespace(value=100.0)
-    timer = SimpleNamespace(monotonic=lambda: clock.value)
+    timer = SimpleNamespace(monotonic=lambda: clock.value, time=lambda: 1000 + clock.value)
     module.time = timer
     monkeypatch.setattr(pause_control, 'time', timer)
     logs = []
@@ -548,3 +552,169 @@ def test_height_only_missing_tf_times_out_with_frame_reason(runtime):
 def test_height_only_still_validates_height_and_tf_configuration(runtime, config):
     with pytest.raises(ValueError):
         runtime.create(condition_mode='height_only', **config)
+
+
+def ttg(r, gate, frames, **overrides):
+    sample = dict(available=True, frames=frames, timestamp=r.module.time.time(),
+                  model_path='/model', instruction='pick')
+    if type(frames) in (int, float):
+        sample.update(seconds=frames / 15, dataset_fps=15)
+    sample.update(overrides)
+    gate._ttg_callback(SimpleNamespace(data=json.dumps(sample)))
+
+
+def test_ttg_uses_only_predictions_and_closes_subscription_on_success_and_reset(runtime):
+    r = runtime
+    subs, closed = [], []
+    r.node.create_subscription = lambda *args: subs.append(args) or args
+    r.node.destroy_subscription = closed.append
+    gate, _ = r.create(condition_mode='ttg', ttg_threshold_sec='0.5', hold_sec=0,
+                       right_hand_target_positions='bad', right_target_positions='bad')
+    assert gate.tick() == NodeStatus.RUNNING
+    assert [sub[1] for sub in subs] == ['/groot/ttg']
+    ttg(r, gate, 7.6)
+    assert gate.tick() == NodeStatus.RUNNING
+    r.clock.value += .1
+    ttg(r, gate, 7.5)
+    assert gate.tick() == gate.tick() == NodeStatus.SUCCESS
+    assert closed == subs
+    gate.reset()
+    assert gate.tick() == gate.tick() == NodeStatus.RUNNING
+    assert len(subs) == 2
+    gate.reset()
+    assert closed == subs
+
+
+def test_ttg_seconds_follows_published_rate_and_accepts_equality(runtime):
+    r = runtime
+    gate, _ = r.create(condition_mode='ttg', ttg_threshold_sec=.5, hold_sec=0)
+    gate.tick()
+    ttg(r, gate, 10)
+    assert gate.tick() == NodeStatus.RUNNING
+    assert '0.6667 s' in gate._last_condition
+    r.clock.value += .1
+    ttg(r, gate, 10, seconds=.5, dataset_fps=20)
+    assert gate.tick() == NodeStatus.SUCCESS
+    assert '≤ 0.5 s' in gate._last_condition
+
+
+def test_ttg_legacy_frames_retains_original_boundary(runtime):
+    r = runtime
+    gate, _ = r.create(condition_mode='ttg', ttg_threshold_frames='7', hold_sec=0)
+    gate.tick()
+    ttg(r, gate, 7.01)
+    assert gate.tick() == NodeStatus.RUNNING
+    r.clock.value += .1
+    ttg(r, gate, 7)
+    assert gate.tick() == NodeStatus.SUCCESS
+
+
+def test_ttg_hold_requires_new_predictions_and_records_excursions_between_ticks(runtime):
+    r = runtime
+    gate, _ = r.create(condition_mode='ttg', hold_sec=.5, feedback_timeout_sec=1)
+    gate.tick()
+    ttg(r, gate, 12)
+    stamp = r.module.time.time()
+    r.clock.value += .6
+    ttg(r, gate, 12, timestamp=stamp)
+    assert gate.tick() == NodeStatus.RUNNING
+    ttg(r, gate, 20)
+    r.clock.value += .1
+    ttg(r, gate, 0)
+    assert gate.tick() == NodeStatus.RUNNING
+    r.clock.value += .5
+    ttg(r, gate, 15)
+    assert gate.tick() == NodeStatus.SUCCESS
+
+
+@pytest.mark.parametrize('invalid', [
+    {'seconds': -1}, {'seconds': True}, {'seconds': None}, {'seconds': '0.5'},
+    {'seconds': float('inf')}, {'seconds': float('nan')},
+    {'frames': -1}, {'frames': True}, {'frames': float('nan')}, {'frames': float('inf')},
+    {'frames': '1'}, {'timestamp': 1099.99}, {'timestamp': 1101}, {'timestamp': None},
+    {'available': False}, {'available': 'true'}, {'instruction': []},
+])
+def test_ttg_never_accepts_invalid_unavailable_pre_entry_or_future_samples(runtime, invalid):
+    r = runtime
+    gate, _ = r.create(condition_mode='ttg', hold_sec=0)
+    gate.tick()
+    ttg(r, gate, **{'frames': 1, **invalid})
+    assert gate.tick() == NodeStatus.RUNNING
+    for data in ['invalid', '[]', '{}', '{"available":false}',
+                 '{"available":true,"frames":0,"timestamp":1100}']:
+        gate._ttg_callback(SimpleNamespace(data=data))
+        assert gate.tick() == NodeStatus.RUNNING
+
+
+def test_ttg_delay_pause_stale_gap_and_missing_feedback_timeout(runtime):
+    r = runtime
+    gate, _ = r.create(condition_mode='ttg', start_delay_sec=.5, feedback_timeout_sec=.75,
+                       hold_sec=.5, timeout_sec=3)
+    gate.tick()
+    ttg(r, gate, 2)
+    r.clock.value += .5
+    ttg(r, gate, 2)
+    assert gate.tick() == NodeStatus.RUNNING
+    gate.pause()
+    r.clock.value += 5
+    ttg(r, gate, 1)
+    gate.resume()
+    ttg(r, gate, 1, timestamp=r.module.time.time() - .1)
+    assert gate.tick() == NodeStatus.RUNNING
+    assert gate._ttg_sample is None
+    ttg(r, gate, 1)
+    r.clock.value += 1
+    ttg(r, gate, 1)
+    assert gate.tick() == NodeStatus.RUNNING
+    r.clock.value += 1
+    assert gate.tick() == NodeStatus.RUNNING
+    assert gate._condition_since is None
+    r.clock.value += .5
+    assert gate.tick() == NodeStatus.FAILURE
+    assert gate._ttg_sub is None
+    assert '/groot/ttg' in r.logs[-1][1]
+
+
+def test_ttg_checks_supervised_model_and_instruction_and_resets_on_unavailable(runtime):
+    r = runtime
+    r.node.inference_supervisor = SimpleNamespace(backend='groot', running=True,
+                                                 model_path='/model', instruction='pick')
+    gate, _ = r.create(condition_mode='ttg')
+    gate.tick()
+    for override in [{'model_path': '/old'}, {'instruction': 'place'}, {'available': False}]:
+        r.clock.value += .1
+        ttg(r, gate, 2)
+        r.clock.value += .6
+        ttg(r, gate, 2, **override)
+        assert gate.tick() == NodeStatus.RUNNING
+        assert gate._condition_since is None
+    r.clock.value += .1
+    ttg(r, gate, 2)
+    r.clock.value += .6
+    ttg(r, gate, 2)
+    assert gate.tick() == NodeStatus.SUCCESS
+
+
+@pytest.mark.parametrize('config', [
+    {'ttg_threshold_sec': -1}, {'ttg_threshold_sec': 'nan'}, {'ttg_threshold_sec': 'inf'},
+    {'ttg_threshold_sec': ''}, {'ttg_threshold_sec': True},
+    {'ttg_threshold_frames': -1}, {'ttg_threshold_frames': 'nan'},
+    {'feedback_timeout_sec': 0}, {'feedback_timeout_sec': 'inf'}, {'timeout_sec': -1},
+])
+def test_ttg_rejects_invalid_configuration(runtime, config):
+    with pytest.raises(ValueError):
+        runtime.create(condition_mode='ttg', **config)
+
+
+def test_ttg_unavailable_invalidates_pending_success_even_on_replay(runtime):
+    r = runtime
+    gate, _ = r.create(condition_mode='ttg', hold_sec=0)
+    gate.tick()
+    stamp = r.module.time.time()
+    ttg(r, gate, 0)
+    gate._ttg_callback(SimpleNamespace(data='{"available":false}'))
+    r.clock.value += .1
+    ttg(r, gate, 0, timestamp=stamp)
+    assert gate.tick() == NodeStatus.RUNNING
+    ttg(r, gate, 0)
+    assert gate.tick() == NodeStatus.SUCCESS

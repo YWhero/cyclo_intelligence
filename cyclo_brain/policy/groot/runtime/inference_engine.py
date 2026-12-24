@@ -35,6 +35,7 @@ import tempfile
 import time
 import ast
 from typing import Optional
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -52,7 +53,6 @@ if os.path.exists(_ROBOT_CLIENT_PATH) and _ROBOT_CLIENT_PATH not in sys.path:
 
 import gr00t.model  # noqa: F401 - register custom models
 from gr00t.data.embodiment_tags import EmbodimentTag  # noqa: E402
-from gr00t.policy.gr00t_policy import Gr00tPolicy  # noqa: E402
 from robot_client import RobotClient  # noqa: E402
 from robot_client.camera_mapping import resolve_camera_feature_sources  # noqa: E402
 
@@ -127,23 +127,6 @@ else:
 if _groot_path and _groot_path not in sys.path:
     sys.path.insert(0, _groot_path)
 
-# TensorRT DiT acceleration - reuse existing GR00T deployment code
-from scripts.deployment.standalone_inference_script import (  # noqa: E402
-    TensorRTDiTWrapper,
-    replace_dit_with_tensorrt,
-)
-try:  # GR00T N1.7
-    from scripts.deployment.export_onnx_n1d7 import (  # noqa: E402
-        DiTInputCapture,
-        export_dit_to_onnx,
-    )
-except ImportError:  # GR00T N1.6 / N1.6.1
-    from scripts.deployment.export_onnx_n1d6 import (  # noqa: E402
-        DiTInputCapture,
-        export_dit_to_onnx,
-    )
-
-
 def validate_dit_outputs(reference: np.ndarray, accelerated: np.ndarray) -> dict:
     """Check a captured DiT forward pass before publishing a built engine."""
     if reference.shape != accelerated.shape:
@@ -169,7 +152,7 @@ def validate_dit_outputs(reference: np.ndarray, accelerated: np.ndarray) -> dict
 
 
 def build_trt_engine(
-    policy: Gr00tPolicy,
+    policy,
     observation: dict,
     engine_path: str,
     workspace_mb: Optional[int] = None,
@@ -180,6 +163,17 @@ def build_trt_engine(
     then builds the TRT engine via build_tensorrt_engine.build_engine().
     Verifies a captured forward pass and atomically installs the engine.
     """
+    from scripts.deployment.standalone_inference_script import TensorRTDiTWrapper
+    try:  # GR00T N1.7
+        from scripts.deployment.export_onnx_n1d7 import (  # noqa: E402
+            DiTInputCapture,
+            export_dit_to_onnx,
+        )
+    except ImportError:  # GR00T N1.6 / N1.6.1
+        from scripts.deployment.export_onnx_n1d6 import (  # noqa: E402
+            DiTInputCapture,
+            export_dit_to_onnx,
+        )
     from scripts.deployment.build_tensorrt_engine import (
         build_engine,
         derive_shapes_with_hint,
@@ -307,8 +301,10 @@ class GR00TInference:
         270: cv2.ROTATE_90_COUNTERCLOCKWISE,
     }
 
-    def __init__(self):
-        self.policy: Optional[Gr00tPolicy] = None
+    def __init__(self, standard=False, guided=False):
+        self.guided = guided
+        self.standard = standard
+        self.policy = None
         self.robot: Optional[RobotClient] = None
         self._loaded_model_path: Optional[str] = None  # track cached policy path
         self._subtask_choices = []
@@ -338,8 +334,38 @@ class GR00TInference:
     def is_ready(self) -> bool:
         return self.policy is not None and self.robot is not None
 
+    def load_checkpoint(self, model_path):
+        if self.guided:
+            from runtime.guidedvla import GuidedAdapter
+            return GuidedAdapter(model_path)
+
+        from gr00t.policy.gr00t_policy import Gr00tPolicy
+        from runtime.cached_cosmos_processor import cached_cosmos_processor
+
+        # The UI needs no tactile toggle: honor the checkpoint contract.
+        config_path = Path(model_path) / "config.json"
+        model_config = json.loads(config_path.read_text()) if config_path.is_file() else {}
+        use_tactile = model_config.get("use_tactile", False)
+        if not isinstance(use_tactile, bool):
+            raise ValueError("Checkpoint use_tactile must be a boolean")
+        tactile_kwargs = {"use_tactile": True} if use_tactile else {}
+
+        if self.standard or (not use_tactile and (model_config.get("use_ttg") or model_config.get("use_latent_mode"))):
+            from runtime.standard_policy import load_full_policy
+            return load_full_policy(model_path)
+        with cached_cosmos_processor(use_tactile):
+            return Gr00tPolicy(
+                embodiment_tag=EmbodimentTag.NEW_EMBODIMENT,
+                model_path=model_path,
+                device="cuda",
+                **tactile_kwargs,
+            )
+
     def load_policy(self, request) -> dict:
         """Load GR00T policy and create RobotClient for sensor data."""
+        from runtime.vlm_attention import clear_preview
+
+        clear_preview(self.logger)
         model_path = request.model_path
         robot_type = request.robot_type
 
@@ -350,6 +376,8 @@ class GR00TInference:
             acceleration_mode, acceleration_engine_path, strict_acceleration = (
                 self._resolve_acceleration_request(request, model_path)
             )
+            if self.guided and acceleration_mode != ACCELERATION_PYTORCH:
+                raise ValueError("GuidedVLA requires PyTorch. Standard TensorRT engines omit depth guidance.")
             if acceleration_mode == ACCELERATION_TENSORRT_FULL_PIPELINE:
                 raise RuntimeError(
                     "acceleration_mode=tensorrt_full_pipeline is not wired into "
@@ -404,16 +432,16 @@ class GR00TInference:
             )
             self._sync_hf_token_for_gated_backbones()
 
-            from runtime.cached_cosmos_processor import cached_cosmos_processor
-
-            with cached_cosmos_processor():
-                self.policy = Gr00tPolicy(
-                    embodiment_tag=EmbodimentTag.NEW_EMBODIMENT,
-                    model_path=model_path,
-                    device="cuda",
-                )
+            self.policy = self.load_checkpoint(model_path)
 
             self.init_policy_info(model_path)
+            if self.guided:
+                # Initialize CUDA kernels outside the live GET_ACTION timeout.
+                sample = self.build_synthetic_observation("right first tape")
+                action, _ = self.policy.get_action(sample)
+                checked = self.postprocess_action(action)
+                if not checked["success"]:
+                    raise RuntimeError(checked["message"])
             self.init_robot_info(robot_type)
             self._validate_robot_contract()
             self._wait_for_model_observation(timeout=10.0)
@@ -526,6 +554,7 @@ class GR00TInference:
             from tensorrt_assets import validate_manifest
             validate_manifest(request.model_path, engine_path, "groot_dit")
 
+            from scripts.deployment.standalone_inference_script import replace_dit_with_tensorrt
             replace_dit_with_tensorrt(self.policy, engine_path)
             self.logger.info("DiT accelerated with TensorRT: %s", engine_path)
             return True
@@ -802,7 +831,17 @@ class GR00TInference:
 
     def init_robot_info(self, robot_type: str) -> None:
         """Create RobotClient and resolve active cameras/joints from YAML."""
-        self.robot = RobotClient(robot_type)
+        tactile_states = {}
+        processor = self.policy.processor
+        if getattr(processor, "use_tactile", False):
+            keys = list(processor.tactile_state_keys)
+            if keys != ["tactile_left", "tactile_right"] or tuple(processor.tactile_input_shape) != (2, 5, 9):
+                raise RuntimeError("Live SH5 tactile input requires ordered left/right (2,5,9) pressures")
+            tactile_states = {"tactile_left": "left_hand_pressure", "tactile_right": "right_hand_pressure"}
+        self.robot_info["tactile_states"] = tactile_states
+        self._sensor_observation = {}
+        self.robot = (RobotClient(robot_type, tactile_names=list(tactile_states.values()))
+                      if tactile_states else RobotClient(robot_type))
         cam_config = self.robot._config.get("cameras", {})
         available_cameras = set(self.robot.camera_names)
 
@@ -824,7 +863,7 @@ class GR00TInference:
         limb_aliases = {
             "left_arm": "arm_left", "right_arm": "arm_right",
             "left_hand": "hand_left", "right_hand": "hand_right",
-        } if self.robot_info.get("tactile_states") else {}
+        } if robot_type in ("ffw_sh5", "ffw_sh5_rev1") else {}
         joints = {}
         for group in self.robot.joint_group_names:
             if "follower" not in group:
@@ -861,7 +900,7 @@ class GR00TInference:
         """Reject incomplete sensor mappings and incompatible action layouts."""
         mapped_states = set(self.robot_info["joints"]) | set(
             self.robot_info.get("sensor_states", {})
-        )
+        ) | set(self.robot_info.get("tactile_states", {}))
         missing = set(self.policy_info["state"]) - mapped_states
         if missing:
             raise RuntimeError(f"Missing robot state mappings: {sorted(missing)}")
@@ -878,6 +917,8 @@ class GR00TInference:
             expected = self._model_state_dim(key)
             if key in self.robot_info["joints"]:
                 width = len(self.robot.get_joint_names(self.robot_info["joints"][key]))
+            elif key in self.robot_info.get("tactile_states", {}):
+                width = 45
             else:
                 width = 3  # mobile/odometry velocity state
             if expected != width:
@@ -938,7 +979,12 @@ class GR00TInference:
 
             t0 = time.monotonic()
             self.logger.info("Running GR00T inference...")
-            action, _info = self.policy.get_action(observation)
+            from runtime.vlm_attention import predict_with_preview
+
+            action, info = predict_with_preview(self.policy, observation, self.logger)
+            if "time_to_goal" in info:
+                timing["time_to_goal"] = info["time_to_goal"].tolist()
+                timing["time_to_goal_unit"] = info["time_to_goal_unit"]
             timing["mode"] = "standard"
             timing["policy_duration_s"] = time.monotonic() - t0
             self.logger.info("GR00T inference completed in %.3fs", timing["policy_duration_s"])
@@ -961,8 +1007,12 @@ class GR00TInference:
         acquisition time. Older RobotClient implementations retain the cache
         read fallback, with explicit provenance instead of invented sensor age.
         """
+        self._sensor_observation = {}
+        sensor_names = list(self.robot_info.get("tactile_states", {}).values())
         snapshot_reader = getattr(self.robot, "get_observation_snapshot", None)
         if not callable(snapshot_reader):
+            if sensor_names:
+                raise RuntimeError("Tactile inference requires timestamped atomic sensor snapshots")
             timing.update({
                 "sensor_snapshot_monotonic_s": time.monotonic(),
                 "timestamp_source": "cache_read_fallback",
@@ -974,15 +1024,19 @@ class GR00TInference:
             sources.get(key, key) for key in self.robot_info["cameras"]
         ))
         groups = list(dict.fromkeys(self.robot_info["joints"].values()))
-        snapshot = snapshot_reader(format="rgb", camera_names=cameras, joint_groups=groups)
+        snapshot_kwargs = {"sensor_names": sensor_names} if sensor_names else {}
+        snapshot = snapshot_reader(format="rgb", camera_names=cameras, joint_groups=groups, **snapshot_kwargs)
         if (not isinstance(snapshot, dict)
                 or not all(isinstance(snapshot.get(key), dict) for key in ("images", "joints", "timing"))):
             raise RuntimeError("Invalid atomic sensor observation snapshot")
         timing.update(snapshot["timing"])
-        self._validate_sensor_timing(timing, cameras, groups)
+        self._validate_sensor_timing(timing, cameras, groups, sensor_names)
+        self._sensor_observation = snapshot.get("sensors", {})
+        if not isinstance(self._sensor_observation, dict):
+            raise RuntimeError("Invalid atomic tactile observation snapshot")
         return snapshot["images"], snapshot["joints"]
 
-    def _validate_sensor_timing(self, timing: dict, cameras: list, groups: list) -> None:
+    def _validate_sensor_timing(self, timing: dict, cameras: list, groups: list, sensors=None) -> None:
         def finite_time(value):
             return (not isinstance(value, bool) and isinstance(value, (int, float))
                     and np.isfinite(value) and value >= 0)
@@ -997,7 +1051,8 @@ class GR00TInference:
                 or snapshot_time > read_time or read_time > time.monotonic()
                 or not isinstance(received, dict) or not isinstance(ages, dict)):
             raise RuntimeError("Invalid atomic sensor observation timestamps")
-        required = ["image:" + name for name in cameras] + ["joint:" + name for name in groups]
+        required = (["image:" + name for name in cameras] + ["joint:" + name for name in groups]
+                    + ["sensor:" + name for name in sensors or []])
         for name in required:
             stamp, age = received.get(name), ages.get(name)
             if (not finite_time(stamp) or stamp > read_time or not finite_time(age)
@@ -1031,7 +1086,8 @@ class GR00TInference:
             ) for key in self.robot_info["cameras"]]
             timestamps += [self.robot.get_joint_timestamp(group)
                            for group in self.robot_info["joints"].values()]
-            sensors = list(self.robot_info.get("sensor_states", {}).values())
+            sensors = (list(self.robot_info.get("sensor_states", {}).values())
+                       + list(self.robot_info.get("tactile_states", {}).values()))
             if sensors:
                 status = self.robot.get_status().get("sensors", {})
                 timestamps += [status.get(name, {}).get("timestamp") for name in sensors]
@@ -1086,6 +1142,12 @@ class GR00TInference:
                 state_obs[modality_key] = vec[np.newaxis, np.newaxis, :]  # (1,1,3)
             else:
                 return self.fail(f"Unsupported sensor modality: {sensor_name}")
+
+        for modality_key, sensor_name in self.robot_info.get("tactile_states", {}).items():
+            values = getattr(self, "_sensor_observation", {}).get(sensor_name)
+            if values is None:
+                return self.fail(f"Missing tactile sensor: {sensor_name}")
+            state_obs[modality_key] = np.asarray(values, dtype=np.float32)[np.newaxis, np.newaxis, :]
 
         for key in self.policy_info["state"]:
             values = state_obs.get(key)
@@ -1144,6 +1206,7 @@ class GR00TInference:
 
     def cleanup(self) -> None:
         """Release robot resources. Policy is kept cached for fast restart."""
+        self._sensor_observation = {}
         if self.robot is not None:
             self.robot.close()
             self.robot = None

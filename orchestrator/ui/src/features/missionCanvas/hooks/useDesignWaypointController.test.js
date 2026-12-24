@@ -261,20 +261,18 @@ test("failed delete leaves the document untouched and releases the route lock", 
   expect(releaseLock).toHaveBeenCalledTimes(1);
 });
 
-test("deleting from a closed route preserves the loop when two waypoints remain", async () => {
+test("deleting a waypoint removes every visit without adding a new return leg", async () => {
   const routeView = {
-    treeSpots: [SPOT, { id: "wp-2" }, { id: "wp-3" }],
-    closed: true,
+    treeSpots: [SPOT, { id: "wp-2" }, { id: "wp-3" }, SPOT],
   };
   const { view, setFlowEdges, setRouteSource } = renderController({}, undefined, routeView);
   await act(async () => {
     await view.result.current.controller.deleteWaypoint(SPOT);
   });
-  expect(setFlowEdges).toHaveBeenCalledWith(expect.arrayContaining([
+  expect(setFlowEdges).toHaveBeenCalledWith([
     expect.objectContaining({ source: "wp-2", target: "wp-3" }),
-    expect.objectContaining({ source: "wp-3", target: "wp-2" }),
-  ]));
-  expect(setRouteSource).toHaveBeenCalledWith("");
+  ]);
+  expect(setRouteSource).toHaveBeenCalledWith("wp-3");
 });
 
 test("finalizes a failed create and releases the lock for retry", async () => {

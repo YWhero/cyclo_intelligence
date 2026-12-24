@@ -30,11 +30,13 @@ test("requires fresh measured joints and active controller; activation alone sen
   expect(client.publisher.publish).not.toHaveBeenCalled();
   expect(client.publisher.name).toBe(LIFT_TOPIC);
 });
-test("rejects out-of-range lift positions and malformed state", () => {
+test("accepts out-of-range feedback for activation but rejects malformed state", () => {
   ready(); state([0.001]);
-  expect(client.blocker()).toMatch(/Lift outside/);
-  expect(client.activate()).toBe(false);
+  expect(client.blocker()).toBe("");
+  expect(client.activate()).toBe(true);
+  expect(client.moveTo([0.01], 1, "outside")).toBe(false);
   state([NaN]); expect(client.positions).toBeNull();
+  expect(client.activate()).toBe(false);
   expect(liftPositions({ name: [...LIFT_JOINTS, LIFT_JOINTS[0]], position: [0, 0, 0] })).toBeNull();
   expect(client.publisher.publish).not.toHaveBeenCalled();
 });
@@ -136,4 +138,17 @@ test.each(["up", "down"])("Max %s is a single linear move to the safe limit", (d
   expect(client.publisher.publish).toHaveBeenCalledTimes(1);
   time = client.motionExpectedEnd; client.controllerAt = time;
   state(message.points[1].positions); client.tick(); expect(client.direction).toBeNull();
+});
+
+
+test.each(["up", "down"])("Stop interrupts Max %s with a hold at measured position", (direction) => {
+  ready(); client.activate(); client.moveMax(direction);
+  state([-0.25]); client.stop();
+  expect(client.direction).toBeNull();
+  expect(client.oneShotTarget).toBeNull();
+  expect(client.active).toBe(true);
+  expect(client.publisher.publish).toHaveBeenCalledTimes(2);
+  expect(client.publisher.publish.mock.calls.at(-1)[0].points[0].positions).toEqual([-0.25]);
+  time = 150; state([-0.25]); client.tick();
+  expect(client.publisher.publish).toHaveBeenCalledTimes(2);
 });

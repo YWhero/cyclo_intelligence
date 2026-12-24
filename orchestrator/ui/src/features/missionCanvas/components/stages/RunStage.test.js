@@ -15,7 +15,7 @@
 // Author: Seongwoo Kim
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { RunStageHud } from './RunStage';
+import { RunStageHud, RunStageSidebar } from './RunStage';
 
 jest.mock('../../../mapWorkspace/components/mapChrome', () => ({ TopicStatusPanel: () => null }));
 jest.mock('../run/RunSessionPanel', () => () => null);
@@ -28,4 +28,20 @@ test('Run requires the loaded mission snapshot and invokes the mission runner', 
   view.rerender(<RunStageHud {...props} />);
   fireEvent.click(screen.getByRole('button', {name: 'Run Mission'}));
   expect(onRunMission).toHaveBeenCalledTimes(1);
+});
+
+const mockTeleop = jest.fn();
+jest.mock('../mapping/MappingTeleopSwitcher', () => (props) => { mockTeleop(props); return <div data-testid="run-teleop" />; });
+jest.mock('../run/RunTaskParameters', () => () => null);
+
+test('Run shares Mapping controls and forwards command callbacks and disabled state', () => {
+  const onPublishTeleop = jest.fn();
+  const onMessage = jest.fn();
+  const view = render(<RunStageSidebar teleopDisabled={false} onPublishTeleop={onPublishTeleop} onMessage={onMessage} />);
+  expect(screen.queryByTestId('run-teleop')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Show remote controls' }));
+  expect(screen.getByTestId('run-teleop')).toBeInTheDocument();
+  expect(mockTeleop.mock.calls.at(-1)[0]).toEqual(expect.objectContaining({ disabled: false, onPublish: onPublishTeleop, onMessage }));
+  view.rerender(<RunStageSidebar teleopDisabled />);
+  expect(mockTeleop.mock.calls.at(-1)[0].disabled).toBe(true);
 });

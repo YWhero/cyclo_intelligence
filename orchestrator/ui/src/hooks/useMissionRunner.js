@@ -38,6 +38,16 @@ import { formatTaskDisplayMessage } from "../utils/taskTerminology";
 const normStatus = (value) => String(value || "").trim().toLowerCase();
 const taskDisplayMessage = (value) => formatTaskDisplayMessage(value, "Waypoint Task");
 
+async function readBtRunLog(position) {
+  try {
+    const query = position ? `?cursor=${position.cursor}&inode=${position.inode}` : "";
+    const response = await fetch(`/api/bt/run-log${query}`, { cache: "no-store", signal: AbortSignal.timeout(1200) });
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 // Sleep that rejects as soon as the abort signal fires, so a Stop mid-wait
 // unwinds the driver loop immediately instead of after the next tick.
 function cancellableSleep(ms, signal) {
@@ -193,6 +203,8 @@ export function useMissionRunner({
     dispatch({ type: "runBt", index });
     // A short tree can publish running and completed before the service reply.
     // Keep the event sequence from before load so neither transition is lost.
+    const logPosition = await readBtRunLog();
+    throwIfAborted(signal);
     const baselineSequence = btStatusHistoryRef?.current?.sequence ?? 0;
     let loadResult;
     const loadPromise = Promise.resolve().then(() => callServiceRef.current(
@@ -229,8 +241,10 @@ export function useMissionRunner({
       if (finish) dispatch({ type: "finish", index, skipped: false });
       return true;
     }
+    const log = outcome === "failed" && logPosition ? await readBtRunLog(logPosition) : null;
+    throwIfAborted(signal);
     const reasonByOutcome = {
-      failed: `Waypoint Task failed at ${label}`,
+      failed: `Waypoint Task failed at ${label}${log?.detail ? ` — ${log.detail}` : ""}`,
       nostart: `Waypoint Task did not start at ${label}`,
     };
     if (outcome === "failed") {

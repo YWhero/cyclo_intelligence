@@ -44,7 +44,6 @@ export function deriveMissionRoutePresentation({
   return {
     renderedRouteView: runSessionActive ? runRouteView : designRouteView,
     designPanelRouteSpots: designDocumentReady ? (designRouteView?.treeSpots || []) : [],
-    designPanelRouteClosed: designDocumentReady && !!designRouteView?.closed,
   };
 }
 

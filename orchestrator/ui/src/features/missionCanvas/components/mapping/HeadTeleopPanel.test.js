@@ -37,10 +37,10 @@ test("explicit activation, focus-scoped keyboard jog, release and blur stop", ()
   fireEvent(window, new Event("blur")); expect(client.deactivate).toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Head up" })).toBeDisabled();
 });
-test("shows the blocker and never activates an unsafe head", () => {
-  client.reason = "Pitch outside safe range — recover the joint before teleop";
+test("shows the blocker and waits for fresh head feedback", () => {
+  client.reason = "Waiting for fresh head joint states";
   render(<HeadTeleopPanel />);
-  expect(screen.getByRole("status")).toHaveTextContent("Pitch outside safe range");
+  expect(screen.getByRole("status")).toHaveTextContent("Waiting for fresh head joint states");
   fireEvent.click(screen.getByRole("button", { name: "Activate head" }));
   expect(client.activate).not.toHaveBeenCalled();
 });

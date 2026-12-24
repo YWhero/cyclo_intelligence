@@ -6,6 +6,7 @@ import InferenceControlPanel from './InferenceControlPanel';
 import taskReducer, { setInferenceStatus } from '../features/tasks/taskSlice';
 import rosReducer from '../features/ros/rosSlice';
 import { InferencePhase } from '../constants/taskPhases';
+import useCycleHome from '../hooks/useCycleHome';
 import { useRosServiceCaller } from '../hooks/useRosServiceCaller';
 
 jest.mock('react-hot-toast', () => {
@@ -23,6 +24,10 @@ jest.mock('react-hot-toast', () => {
 jest.mock('../hooks/useRosServiceCaller', () => ({
   useRosServiceCaller: jest.fn(),
 }));
+
+jest.mock('../hooks/useCycleHome', () => ({ __esModule: true, default: jest.fn(() => ({
+  status: { status: 'idle', supported_robots: ['ffw_sh5_rev1'] }, error: '', busy: false, start: jest.fn(), cancel: jest.fn(),
+})) }));
 
 jest.mock('../hooks/usePolicyBackendStatus', () => ({
   __esModule: true,
@@ -43,6 +48,7 @@ const renderPanel = ({
   taskOverrides = {},
   sendRecordCommand: sendOverride = null,
   manualControlBusy = false,
+  robotType = 'ffw_sh5_rev1',
 } = {}) => {
   const sendRecordCommand = sendOverride || jest.fn().mockResolvedValue({
     success: true,
@@ -63,6 +69,7 @@ const renderPanel = ({
     preloadedState: {
       tasks: {
         ...initialTasks,
+        robotType,
         sharedTaskInfo: {
           ...initialTasks.sharedTaskInfo,
           taskInstruction: sharedTaskInstruction,
@@ -102,9 +109,31 @@ const renderPanel = ({
   ) };
 };
 
+beforeEach(() => {
+  useCycleHome.mockReturnValue({ status: { status: 'idle', supported_robots: ['ffw_sh5_rev1'] },
+    error: '', busy: false, start: jest.fn(), cancel: jest.fn() });
+});
+
 describe('InferenceControlPanel deploy safety', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  test('blocks TargetConditioned ACT until a matching live product mask is ready', async () => {
+    const savedFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({
+      available: true, camera_ready: true, state: 'idle', published_frames: 0,
+    }) });
+    try {
+      const { sendRecordCommand } = renderPanel({
+        inferenceMode: 'simulation',
+        taskOverrides: { policyPath: '/workspace/model/lerobot/Dongkkka/Task000905-RightHand-TargetConditioned-ACT-50k' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /start inference/i }));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+        '제품을 선택하고 실시간 마스크 추적이 준비된 뒤 시작하세요.'));
+      expect(sendRecordCommand).not.toHaveBeenCalled();
+    } finally { global.fetch = savedFetch; }
   });
 
   test('shows a warning instead of starting immediately for Real Robot Deploy', async () => {
@@ -432,5 +461,38 @@ describe('InferenceControlPanel deploy safety', () => {
         inferenceMode: 'simulation',
       });
     });
+  });
+});
+
+
+describe('Cycle Home', () => {
+  beforeEach(() => {
+    useCycleHome.mockReturnValue({ status: { status: 'idle', supported_robots: ['ffw_sh5_rev1'] },
+      busy: false, error: '', start: jest.fn(), cancel: jest.fn() });
+  });
+  test.each(['rho', 'groot', 'lerobot', 'vitacformer'])('is available for %s and requests home without starting inference', (serviceType) => {
+    const { sendRecordCommand } = renderPanel({ inferencePhase: InferencePhase.INFERENCING, taskOverrides: { serviceType } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cycle Home' }));
+    expect(useCycleHome().start).toHaveBeenCalledWith('ffw_sh5_rev1');
+    expect(sendRecordCommand).not.toHaveBeenCalled();
+  });
+  test('simulation cannot move the physical robot home', () => {
+    renderPanel({ inferenceMode: 'simulation' });
+    expect(screen.getByRole('button', { name: 'Cycle Home' })).toBeDisabled();
+  });
+  test('home remains disabled for robots without a configured pose', () => {
+    renderPanel({ robotType: 'f1' });
+    expect(screen.getByRole('button', { name: 'Cycle Home' })).toBeDisabled();
+  });
+  test('homing blocks Start and its keyboard shortcut, and offers cancellation', () => {
+    useCycleHome.mockReturnValue({ status: { status: 'running', supported_robots: ['ffw_sh5_rev1'] },
+      busy: true, error: '', start: jest.fn(), cancel: jest.fn() });
+    const { sendRecordCommand } = renderPanel();
+    expect(screen.getByRole('button', { name: /start inference/i })).toBeDisabled();
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' });
+    fireEvent.keyUp(window, { key: ' ', code: 'Space' });
+    expect(sendRecordCommand).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cycle Home' }));
+    expect(useCycleHome().cancel).toHaveBeenCalledTimes(1);
   });
 });

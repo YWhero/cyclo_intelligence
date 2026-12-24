@@ -1,17 +1,13 @@
-#!/usr/bin/env python3
-#
-# Copyright 2026 ROBOTIS CO., LTD.
-#
-# Licensed under the Apache License, Version 2.0
+"""Public GR00T backend factory. Model imports belong to the selected worker."""
+from .router import CheckpointEngine
 
-"""GR00T engine package entrypoint.
 
-The implementation currently lives in ``runtime.inference_engine`` to preserve
-the existing GR00T integration path. This module gives the new Engine process a
-stable ``POLICY_ENGINE_MODULE=groot_engine`` target, matching the backend
-package convention used by LeRobot.
-"""
+def create_engine():
+    return CheckpointEngine()
 
-from runtime.inference_engine import GR00TInference, create_engine
 
-__all__ = ["GR00TInference", "create_engine"]
+def __getattr__(name):
+    if name == "GR00TInference":
+        from runtime.inference_engine import GR00TInference
+        return GR00TInference
+    raise AttributeError(name)

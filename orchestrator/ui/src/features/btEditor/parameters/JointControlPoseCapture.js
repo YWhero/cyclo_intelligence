@@ -20,11 +20,21 @@ export default function JointControlPoseCapture({ robotType, nodeLabel, onApplyP
   const fileInput = useRef(null);
   const [captured, setCaptured] = useState({});
   const [capturedAt, setCapturedAt] = useState('');
-  const [message, setMessage] = useState('Waiting for current /joint_states');
-  const pose = topicData?.data || handTopicData?.data ? {
-    name: [...(handTopicData?.data?.name || []), ...(topicData?.data?.name || [])],
-    position: [...(handTopicData?.data?.position || []), ...(topicData?.data?.position || [])],
+  const [message, setMessage] = useState('');
+  // Reject malformed samples before merging so positions never shift to another joint.
+  const samples = [handTopicData?.data, topicData?.data].filter((sample) => (
+    Array.isArray(sample?.name) && sample.name.length > 0
+    && sample.name.length === sample.position?.length
+  ));
+  const pose = samples.length ? {
+    name: samples.flatMap((sample) => sample.name),
+    position: samples.flatMap((sample) => Array.from(sample.position)),
   } : null;
+
+  const feedbackStatus = !live ? 'Enable live capture to read the current pose for 30 seconds.'
+    : !pose ? 'Waiting for fresh /joint_states…'
+      : !samples.includes(topicData?.data) ? 'Hand feedback received. Waiting for /joint_states…'
+        : 'Live joint feedback received. Choose a group to capture.';
 
   const apply = (updates) => Object.entries(updates).forEach(([key, value]) => onApplyParams(key, value));
 
@@ -72,7 +82,7 @@ export default function JointControlPoseCapture({ robotType, nodeLabel, onApplyP
     <section className="rounded-lg border border-[var(--mc-border,#e5e7eb)] p-3 space-y-2" aria-label="JointControl pose capture">
       <div className="text-xs font-semibold">Capture current robot pose</div>
       <div className="text-xs text-[var(--mc-text-subtle)]">Capture head, lift, both arms and both 20-joint hands from live joint feedback. Capturing fills the block parameters.</div>
-      <button type="button" onClick={() => setLive(value => !value)} className="rounded border px-2 py-1.5 text-xs">
+      <button type="button" onClick={() => { setMessage(''); setLive(value => !value); }} className="rounded border px-2 py-1.5 text-xs">
         {live ? 'Stop live capture' : 'Enable live capture'}
       </button>
       <div className="grid grid-cols-2 gap-2">
@@ -95,7 +105,10 @@ export default function JointControlPoseCapture({ robotType, nodeLabel, onApplyP
         <input ref={fileInput} type="file" accept=".json,application/json" onChange={loadFile}
           aria-label="JointControl pose file" className="hidden" />
       </div>
-      <p role="status" className="text-xs text-[var(--mc-text-subtle)] break-words">{message}</p>
+      <p role="status" className="text-xs text-[var(--mc-text-subtle)] break-words">
+        {feedbackStatus}
+        {message && <span className="block">{message}</span>}
+      </p>
     </section>
   );
 }

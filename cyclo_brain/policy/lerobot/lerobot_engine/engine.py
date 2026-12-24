@@ -50,6 +50,8 @@ Upstream API used:
 from __future__ import annotations
 
 import gc
+import json
+from pathlib import Path
 import logging
 import os
 import sys
@@ -133,6 +135,7 @@ class LeRobotEngine(
         self._image_preprocessing_mode = "resize"
         self._prediction_lock = threading.Lock()
         self._act_previous_num_threads = None
+        self._specialized_engine = None
 
     # ------------------------------------------------------------------ #
     # InferenceEngine API
@@ -140,6 +143,8 @@ class LeRobotEngine(
 
     @property
     def is_ready(self) -> bool:
+        if self._specialized_engine is not None:
+            return self._specialized_engine.is_ready
         return (
             self._policy is not None
             and self._preprocessor is not None
@@ -148,14 +153,43 @@ class LeRobotEngine(
         )
 
     def load_policy(self, request: Any) -> Dict[str, Any]:
-        model_path = request.model_path
+        from .target_conditioned import model_root
+        model_path = self._resolve_model_dir(request.model_path)
+        adapter = None
+        try:
+            if model_root(request.model_path) is not None:
+                from .target_conditioned_engine import TargetConditionedEngine
+                adapter = TargetConditionedEngine
+            else:
+                root = Path(model_path)
+                cfg_path = root / "config.json"
+                if cfg_path.is_file() and json.loads(cfg_path.read_text()).get("type") == "fastwam":
+                    mapping = root / "cyclo_io_mapping.json"
+                    if mapping.is_file() and "sh5_fastwam_side" in json.loads(mapping.read_text()):
+                        from .sh5_fastwam_engine import Sh5FastwamEngine
+                        adapter = Sh5FastwamEngine
+                    elif (root / "contract.json").is_file():
+                        contract = json.loads((root / "contract.json").read_text())
+                        if "taxels" in contract:
+                            raise ValueError("SH5 checkpoint is missing its tactile channel mapping")
+            if adapter is not None:
+                self.cleanup()
+                self._specialized_engine = adapter()
+                result = self._specialized_engine.load_policy(request)
+                if not result["success"]:
+                    self.cleanup()
+                return result
+        except Exception as exc:
+            self.cleanup()
+            return self._fail(str(exc))
+        if self._specialized_engine is not None:
+            self.cleanup()
         robot_type = request.robot_type
 
         try:
             # Auto-descend into ``pretrained_model/`` if the user pasted
             # a training-output root containing ``training_state/``
             # alongside (lerobot-train layout).
-            model_path = self._resolve_model_dir(model_path)
             acceleration_mode, acceleration_engine_path = self._resolve_policy_acceleration(model_path, request)
 
             # Skip weights load when a second LOAD arrives before UNLOAD and
@@ -220,6 +254,8 @@ class LeRobotEngine(
             return self._fail(str(e))
 
     def get_action_chunk(self, request: Any) -> Dict[str, Any]:
+        if self._specialized_engine is not None:
+            return self._specialized_engine.get_action_chunk(request)
         if not self.is_ready:
             return self._fail("Not in inference mode")
         try:
@@ -257,12 +293,18 @@ class LeRobotEngine(
 
     def reset_policy(self) -> None:
         """Discard ACT ensemble/queue history between execution sessions."""
+        if self._specialized_engine is not None:
+            self._specialized_engine.reset_policy()
+            return
         with self._prediction_lock:
             if self._policy is not None and getattr(self._policy.config, "type", "") == "act":
                 self._policy.reset()
 
     def cleanup(self) -> None:
         """Release robot and policy resources for a true UNLOAD."""
+        if self._specialized_engine is not None:
+            self._specialized_engine.cleanup()
+            self._specialized_engine = None
         self._teardown_robot()
 
         had_policy = any(

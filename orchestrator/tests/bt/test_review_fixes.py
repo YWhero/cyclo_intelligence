@@ -150,6 +150,9 @@ class _DummyNode:
     def create_subscription(self, *args, **kwargs):
         return object()
 
+    def destroy_subscription(self, subscription):
+        return True
+
     def get_logger(self):
         class _Logger:
             def info(self, *args, **kwargs):
@@ -348,7 +351,10 @@ def test_send_command_catalog_exposes_default_target_port():
     }
 
 
-def test_docker_start_waits_for_all_declared_services(monkeypatch):
+@pytest.mark.parametrize('backend,model', [
+    ('groot', 'groot:n17'), ('vitacformer', 'vitacformer:vitacformer'),
+])
+def test_docker_start_waits_for_all_declared_services(monkeypatch, backend, model):
     calls = []
     status_calls = 0
 
@@ -358,7 +364,7 @@ def test_docker_start_waits_for_all_declared_services(monkeypatch):
         if method == 'POST':
             return {'ok': True, 'message': 'start accepted'}
         status_calls += 1
-        status = _ready_backend_status()
+        status = _ready_backend_status(backend)
         if status_calls == 1:
             status['services'] = [
                 {'name': 'main-runtime', 'state': 'up'},
@@ -372,18 +378,18 @@ def test_docker_start_waits_for_all_declared_services(monkeypatch):
         _DummyNode(),
         target='DOCKER',
         command='START',
-        model='groot:n17',
+        model=model,
     )
 
     assert _tick_until_terminal(action) == NodeStatus.SUCCESS
     assert status_calls == 2
     assert calls[0][0:2] == (
         'POST',
-        'http://127.0.0.1:7100/backends/groot/start?auto_provision=true',
+        f'http://127.0.0.1:7100/backends/{backend}/start?auto_provision=true',
     )
     assert calls[-1][0:2] == (
         'GET',
-        'http://127.0.0.1:7100/backends/groot/status',
+        f'http://127.0.0.1:7100/backends/{backend}/status',
     )
 
 
@@ -847,6 +853,9 @@ def test_arm_state_gate_catalog_entry_has_expected_ports():
     assert ports['detect_left_gripper']['type'] == 'bool'
     assert ports['detect_right_gripper']['type'] == 'bool'
     assert ports['gripper_threshold']['type'] == 'number'
+    assert 'ttg_threshold_frames' not in ports
+    assert ports['ttg_threshold_sec']['type'] == 'number'
+    assert float(ports['ttg_threshold_sec']['default']) == 1
     assert ports['timeout_sec']['type'] == 'number'
 
 
@@ -987,3 +996,11 @@ def test_old_raw_xml_cannot_silently_enable_retired_processing(field):
     action = SendCommand.from_xml_params(context, 'Load', {
         'command': 'LOAD', 'model': 'groot:n17', field: 'false'})
     assert not hasattr(action, field)
+
+
+def test_vitacformer_models_route_to_dedicated_backend():
+    for model in ('vitacformer', 'vitacformer:vitacformer', 'lerobot:vitacformer'):
+        assert send_command_module._service_type_from_model(model) == 'vitacformer'
+        action = SendCommand(_DummyNode(), model=model, command='LOAD', inference_hz=30)
+        assert action._configuration_error() == ''
+        assert action._backend_service_name == '/vitacformer/inference_command'

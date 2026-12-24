@@ -2,7 +2,10 @@
 // to use joint_pose/both unless the user explicitly selects another mode.
 export const ARM_GATE_DISTANCE_MODES = ['hand_mount_distance', 'thumb_motor_distance'];
 
+export const ARM_GATE_MODES = ['joint_pose', 'height_and_hand', 'height_only', ...ARM_GATE_DISTANCE_MODES, 'ttg'];
+
 export const ARM_STATE_GATE_PORTS = [
+  { name: 'ttg_threshold_sec', type: 'number', default: '1' },
   { name: 'condition_mode', type: 'string', default: 'joint_pose' },
   { name: 'arm_side', type: 'string', default: 'both' },
   { name: 'height_reference_frame', type: 'string', default: 'base_link' },
@@ -35,6 +38,10 @@ export const ARM_STATE_GATE_DEFAULTS = Object.fromEntries(
 
 export function armStateGateParams(params = {}, robotType = '') {
   const result = { joint_threshold: '0.01', timeout_sec: '0', ...ARM_STATE_GATE_DEFAULTS, ...params };
+  if (params.ttg_threshold_frames != null && params.ttg_threshold_sec == null) {
+    // A standalone legacy gate carries no rate. Don't guess its seconds limit.
+    result.ttg_threshold_sec = '';
+  }
   if (String(robotType).toLowerCase().includes('sh5')) {
     for (const [side, short] of [['left', 'l'], ['right', 'r']]) {
       const key = `${side}_hand_frame`;
@@ -73,6 +80,18 @@ export function captureHandRange(namesValue, jointState, margin) {
 
 export function captureJointTargets(namesValue, jointState) {
   return captureHandRange(namesValue, jointState, 0).min;
+}
+
+export function ttgGateProblem(p) {
+  if (p.condition_mode !== 'ttg') return '';
+  const seconds = p.ttg_threshold_sec;
+  if (String(seconds).trim() === '' || !Number.isFinite(Number(seconds)) || Number(seconds) < 0) {
+    return 'Set a nonnegative TTG threshold in seconds.';
+  }
+  if (!Number.isFinite(Number(p.feedback_timeout_sec)) || Number(p.feedback_timeout_sec) <= 0) {
+    return 'Maximum prediction age must be positive.';
+  }
+  return '';
 }
 
 export function distanceGateProblem(params) {
@@ -123,8 +142,8 @@ const REFERENCE_FIELDS = new Set([...Object.keys(ARM_STATE_GATE_DEFAULTS), 'time
 
 export function makeArmGateReference(params, robotType, capturedAt = new Date().toISOString()) {
   const p = armStateGateParams(params, robotType);
-  const problem = heightGateProblem(p) || distanceGateProblem(p);
-  if (!['joint_pose', 'height_and_hand', 'height_only', ...ARM_GATE_DISTANCE_MODES].includes(p.condition_mode)) throw new Error('Invalid gate condition.');
+  const problem = ttgGateProblem(p) || heightGateProblem(p) || distanceGateProblem(p);
+  if (!ARM_GATE_MODES.includes(p.condition_mode)) throw new Error('Invalid gate condition.');
   if (!['left', 'right', 'both'].includes(p.arm_side)) throw new Error('Invalid arm selection.');
   if (![true, false, 'true', 'false'].includes(p.require_work_visit)) throw new Error('Invalid require_work_visit.');
   for (const key of ['height_min_m', 'work_height_max_m']) {
@@ -165,6 +184,12 @@ export function parseArmGateReference(contents, robotType) {
   if (file?.schema_version !== ARM_GATE_REFERENCE_SCHEMA || !file.params || Array.isArray(file.params)
       || typeof file.params !== 'object') throw new Error('Not an ArmStateGate completion reference.');
   if (file.robot_type && robotType && file.robot_type !== robotType) throw new Error(`Reference is for ${file.robot_type}, not ${robotType}.`);
+  if ('ttg_threshold_frames' in file.params) {
+    if (file.params.condition_mode === 'ttg' && !('ttg_threshold_sec' in file.params)) {
+      throw new Error('Legacy TTG reference. Enter the frame threshold divided by the original inference Hz in seconds.');
+    }
+    delete file.params.ttg_threshold_frames;
+  }
   if (Object.entries(file.params).some(([key, value]) => !REFERENCE_FIELDS.has(key)
       || !['string', 'number', 'boolean'].includes(typeof value))) throw new Error('Unsupported reference parameters.');
   return makeArmGateReference(file.params, robotType || file.robot_type).params;

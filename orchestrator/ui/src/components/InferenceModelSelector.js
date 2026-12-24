@@ -40,7 +40,18 @@ const MODEL_GROUPS = [
       { value: 'lerobot:pi05', label: 'Pi0.5', serviceType: 'lerobot', policyType: 'pi05' },
       { value: 'lerobot:molmoact2', label: 'MolmoAct2', serviceType: 'lerobot', policyType: 'molmoact2' },
       { value: 'lerobot:vla_jepa', label: 'VLA-JEPA', serviceType: 'lerobot', policyType: 'vla_jepa' },
+      { value: 'lerobot:sh5_fastwam', label: 'FastWAM SH5 Tactile (Task905)', serviceType: 'lerobot', policyType: 'sh5_fastwam' },
       { value: 'lerobot:fastwam', label: 'FastWAM', serviceType: 'lerobot', policyType: 'fastwam' },
+    ],
+  },
+  {
+    label: 'RHO',
+    options: [{ value: 'rho:rho', label: 'RHO SH5 Tactile', serviceType: 'rho', policyType: 'rho' }],
+  },
+  {
+    label: 'ViTacFormer',
+    options: [
+      { value: 'vitacformer:vitacformer', label: 'ViTacFormer', serviceType: 'vitacformer', policyType: 'vitacformer' },
     ],
   },
   {
@@ -99,6 +110,21 @@ const InferenceModelSelector = ({ readonly = false }) => {
       setInferenceTaskInfo({
         serviceType: sel.serviceType,
         policyType: sel.policyType,
+        ...(sel.policyType === 'sh5_fastwam'
+          ? { inferenceHz: 30, actionRequestMode: 'sync', controlHz: 30,
+              taskInstruction: ['Use the right hand to pick up a white sanitary pad from the box and hold it.'],
+              policyPath: '/workspace/model/lerobot/Dongkkka/fastwam-sh5-right-task905' }
+          : sel.serviceType === 'rho'
+          ? { inferenceHz: 30, actionRequestMode: 'async', taskInstruction: ['Task905'],
+              policyPath: '/workspace/model/rho/RHO-SH5-Task905-943-Tactile-25477/checkpoint.pt' }
+          : sel.serviceType === 'vitacformer'
+          ? { inferenceHz: 30, actionRequestMode: 'async', taskInstruction: ['Task905'],
+              policyPath: '/workspace/model/lerobot/Dongkkka/Task905-943-ViTacFormer-B128-200k/checkpoints/best_model.pt' }
+          : policyType === 'sh5_fastwam'
+            ? { inferenceHz: 15, actionRequestMode: 'async', controlHz: 100, policyPath: '', taskInstruction: [] }
+          : ['vitacformer', 'rho'].includes(serviceType)
+            ? { inferenceHz: 15, actionRequestMode: 'async' }
+            : {}),
         actionChunkSize: defaultInferenceChunkSize(sel.serviceType, sel.policyType),
         accelerationMode: isTensorRtMode(info.accelerationMode)
           ? (tensorRtMode(sel.serviceType, sel.policyType) || 'pytorch') : 'pytorch',

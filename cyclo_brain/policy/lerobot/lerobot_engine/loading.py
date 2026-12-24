@@ -67,14 +67,16 @@ class LoadingMixin:
         config_path = Path(model_path) / "config.json"
         if config_path.exists():
             with open(config_path) as f:
-                policy_type = json.load(f).get("type", "act")
+                config_payload = json.load(f)
+                policy_type = config_payload.get("type", "act")
         else:
             # ACT was the original default; fall back to it for
             # checkpoints saved before ``type`` started being recorded.
             policy_type = "act"
 
         logger.info("Policy type: %s", policy_type)
-        PolicyClass = get_policy_class(policy_type)
+        if policy_type != "tactile_act":
+            PolicyClass = get_policy_class(policy_type)
 
         if policy_type == "act":
             policy_config = PreTrainedConfig.from_pretrained(model_path)
@@ -90,6 +92,9 @@ class LoadingMixin:
         if policy_type == "act":
             policy_config.device = str(device)
             policy = PolicyClass.from_pretrained(model_path, config=policy_config)
+        elif policy_type == "tactile_act":
+            from .tactile_act import load_tactile_act_policy
+            policy = load_tactile_act_policy(model_path, config_payload, device)
         elif policy_type == "fastwam":
             policy_config = PreTrainedConfig.from_pretrained(model_path)
             policy_config.device = "cpu"

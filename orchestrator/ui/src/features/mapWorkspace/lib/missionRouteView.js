@@ -18,7 +18,6 @@ import {
   filterMissionFlowEdges,
   missionFlowEdgesForRouteOrder,
   missionStepSpotsFromMissionFlow,
-  orderedSpotsFromMissionFlow,
 } from "./missionFlow";
 import { spotForMapDisplay } from "./missionSpots";
 import { deliveryExecutionSpots } from "./deliveryPlan";
@@ -41,31 +40,25 @@ export function deriveMissionRouteView({
   const executionSpots = deliveryPlan
     ? deliveryExecutionSpots(visibleSpots, deliveryPlan)
     : missionStepSpotsFromMissionFlow(visibleSpots, flowNodes, routeEdges);
-  const orderedSpots = deliveryPlan
-    ? executionSpots : orderedSpotsFromMissionFlow(visibleSpots, flowNodes, routeEdges);
-  const closed = (
-    !deliveryPlan && executionSpots.length > orderedSpots.length
-    && executionSpots.length > 2
-    && executionSpots[0]?.id === executionSpots[executionSpots.length - 1]?.id
-  );
-  const order = orderedSpots.map((spot, index) => ({
+  // Every visit is editable, including a final visit to the starting waypoint.
+  const order = executionSpots.map((spot, index) => ({
     id: spot.id,
     order: index + 1,
   }));
   const sourceSpot = routeSourceId
     ? visibleSpots.find((spot) => spot.id === routeSourceId)
     : null;
-  const treeSpots = orderedSpots.length > 0
-    ? orderedSpots
+  const treeSpots = executionSpots.length > 0
+    ? executionSpots
     : sourceSpot ? [sourceSpot] : [];
 
   return {
     visibleSpots,
     routeEdges,
-    orderedSpots,
+    orderedSpots: executionSpots,
     executionSpots,
     treeSpots,
-    closed,
+    closed: false,
     order,
   };
 }

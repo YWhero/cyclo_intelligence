@@ -47,11 +47,8 @@ export default function useDesignWaypointDeletion({ route, execution, document, 
       setSpots((current) => current.filter((item) => item.id !== spot.id));
       if (routeIds.includes(spot.id)) {
         const remaining = routeIds.filter((id) => id !== spot.id);
-        const keepClosed = routeView.closed && remaining.length > 1;
-        setFlowEdges(missionFlowEdgesForRouteOrder(remaining, keepClosed));
-        setRouteSourceAfterExternalMutation(
-          !keepClosed && remaining.length > 1 ? remaining[remaining.length - 1] : "",
-        );
+        setFlowEdges(missionFlowEdgesForRouteOrder(remaining));
+        setRouteSourceAfterExternalMutation(remaining[remaining.length - 1] || "");
       }
       ledger.replaceDeletedBtPaths((current) => [...new Set([...current, ...paths])], {
         bumpNonBtEpoch: false,

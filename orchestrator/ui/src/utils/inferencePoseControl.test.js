@@ -1,5 +1,5 @@
 import ROSLIB from 'roslib';
-import { InferencePoseClient, POSE_GROUPS, groupPositions, parseJointLimits, poseDuration, poseTrajectories } from './inferencePoseControl';
+import { InferencePoseClient, POSE_GROUPS, poseGroupsForRobot, groupPositions, parseJointLimits, poseDuration, poseTrajectories } from './inferencePoseControl';
 
 let ros; let client; let now; let positions;
 const joints = Object.values(POSE_GROUPS).flatMap((config) => config.joints);
@@ -151,4 +151,119 @@ test('expired service replies cannot revive stale status and pending listeners a
   now = 3201; ros.emit(pending, { values: { controller: [{ name:'arm_l_controller', state:'active' }] } }); feedback();
   expect(client.command('left', 0)).toBe(false);
   client.dispose(); expect(ros.listeners(pending)).toHaveLength(0);
+});
+
+
+test('SH5 publishes seven-joint arm and twenty-joint hand trajectories without SG2 gripper commands', () => {
+  client.dispose();
+  client = new InferencePoseClient(ros, () => now, 'ffw_sh5_rev1');
+  client.setEnabled(true);
+  const groups = poseGroupsForRobot('ffw_sh5_rev1');
+  const names = Object.values(groups).flatMap(group => group.joints);
+  ros.emit('/joint_states', { name: names, position: names.map(name => name === 'lift_joint' ? -.1 : 0) });
+  client.tick();
+  ros.emit(client.pending.controllers, { values: { controller: Object.values(groups).flatMap(group => group.routes.map(route => ({ name: route.controller, state: 'active' }))) } });
+  const description = `<robot name="sh5">${names.map(name => `<joint name="${name}" type="revolute"><limit lower="-3.14" upper="3.14"/></joint>`).join('')}</robot>`;
+  ros.emit(client.pending.limits, { values: { values: [{ string_value: description }] } });
+  ros.sendEncodedMessage.mockClear();
+  expect(client.command('right', 0)).toBe(true);
+  let messages = published();
+  expect(messages).toHaveLength(1);
+  expect(messages[0].topic).toBe('/leader/joint_trajectory_command_broadcaster_right/joint_trajectory');
+  expect(messages[0].msg.joint_names).toHaveLength(7);
+  client.finishMove();
+  ros.sendEncodedMessage.mockClear();
+  expect(client.command('hand_right', 1)).toBe(true);
+  messages = published();
+  expect(messages).toHaveLength(1);
+  expect(messages[0].topic).toBe('/leader/joint_trajectory_command_broadcaster_right_hand/joint_trajectory');
+  expect(messages[0].msg.joint_names).toHaveLength(20);
+  expect(messages[0].msg.points[1].positions).toEqual(groups.hand_right.poses[1]);
+});
+
+test.each(['hand_left', 'hand_right'])('applies a 0.10 rad limit margin to %s feedback and targets', (group) => {
+  client.dispose();
+  client = new InferencePoseClient(ros, () => now, 'ffw_sh5_rev1');
+  client.setEnabled(true);
+  const config = client.groups[group];
+  client.controllers[config.routes[0].controller] = 'active';
+  client.controllerAt = now;
+  client.limits = Object.fromEntries(config.joints.map(joint => [joint, [-1, 1]]));
+  // Synthetic limit test uses its own pose, independent of recorded presets.
+  config.poses[0] = config.joints.map(() => 0);
+  const values = config.joints.map(() => 0);
+  const update = () => ros.emit('/joint_states', { name: config.joints, position: values });
+  for (const side of [-1, 1]) {
+    values[0] = side * 1.1;
+    update();
+    config.poses[0][0] = -values[0];
+    expect(client.command(group, 0)).toBe(true);
+    const points = published().at(-1).msg.points;
+    expect(points.map(point => point.positions[0])).toEqual([side, -side]);
+    client.finishMove();
+    expect(client.command(group, 0, true)).toBe(true);
+    expect(published().at(-1).msg.points[1].positions[0]).toBe(side);
+    client.finishMove();
+    const count = published().length;
+    config.poses[0][0] = -side * 1.101;
+    expect(client.command(group, 0)).toBe(false);
+    values[0] = side * 1.101;
+    update();
+    expect(client.snapshot().reasons[group]).toMatch(/outside robot limits/);
+    expect(client.command(group, 0, true)).toBe(false);
+    expect(published()).toHaveLength(count);
+  }
+});
+
+test('SH5 retains distinct general arm presets and adds recorded task poses', () => {
+  const groups = poseGroupsForRobot('ffw_sh5_rev1');
+  for (const side of ['left', 'right']) {
+    expect(groups[side].poses.slice(0, POSE_GROUPS[side].poses.length))
+      .toEqual(POSE_GROUPS[side].poses.map(pose => pose.slice(0, 7)));
+    expect(groups[side].poseLabels.slice(-2)).toEqual(['Task905', 'Task943']);
+    expect(groups[side].poses[0]).not.toEqual(groups[side].poses[1]);
+  }
+  expect(groups.head.poses[0]).toEqual([0, 0]);
+  expect(groups.hand_right.poseLabels[0]).toBe('Open hand');
+});
+
+test('SH5 pose routes match the actual bringup controller remappings for every group', () => {
+  const groups = poseGroupsForRobot('ffw_sh5_rev1');
+  const topics = {
+    left: '/leader/joint_trajectory_command_broadcaster_left/joint_trajectory',
+    right: '/leader/joint_trajectory_command_broadcaster_right/joint_trajectory',
+    hand_left: '/leader/joint_trajectory_command_broadcaster_left_hand/joint_trajectory',
+    hand_right: '/leader/joint_trajectory_command_broadcaster_right_hand/joint_trajectory',
+    head: '/leader/joystick_controller_left/joint_trajectory',
+    lift: '/leader/joystick_controller_right/joint_trajectory',
+  };
+  for (const [group, topic] of Object.entries(topics)) {
+    expect(groups[group].routes.map(route => route.topic)).toEqual([topic]);
+  }
+});
+
+test('SH5 head can recover inward from 0.83 without publishing an out-of-bounds waypoint', () => {
+  client.dispose();
+  client = new InferencePoseClient(ros, () => now, 'ffw_sh5_rev1');
+  client.setEnabled(true);
+  const group = client.groups.head;
+  client.limits = { head_joint1: [-.2317, .6951], head_joint2: [-.35, .35] };
+  client.controllers.head_controller = 'active';
+  client.controllerAt = now;
+  const update = (pitch, yaw = 0) => ros.emit('/joint_states', { name: group.joints, position: [pitch, yaw] });
+  update(.83);
+  for (const hold of [false, true]) {
+    expect(client.command('head', 1, hold)).toBe(true);
+    const points = published().at(-1).msg.points;
+    expect(points).toHaveLength(1);
+    expect(points[0].positions).toEqual([hold ? .6951 : .78, 0]);
+    expect(points[0].time_from_start.sec).toBeGreaterThanOrEqual(3);
+    client.finishMove();
+  }
+  group.poses[1] = [.83, 0];
+  expect(client.command('head', 1)).toBe(false);
+  update(.831);
+  expect(client.command('head', 0)).toBe(false);
+  update(.83, .4);
+  expect(client.command('head', 0)).toBe(false);
 });

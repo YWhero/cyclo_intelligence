@@ -169,6 +169,26 @@ class ServiceHandlerPublishModeTests(unittest.TestCase):
         self.assertTrue(response.success, response.message)
         handler._requester.reset_policy.assert_called_once()
 
+    def test_target_conditioned_act_keeps_per_tick_control_for_file_and_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "config.json").write_text(json.dumps({
+                "type": "act", "chunk_size": 50, "n_action_steps": 5,
+                "cyclo_target_conditioned_act": True,
+            }))
+            Path(root, "target_conditioned.json").write_text("{}")
+            Path(root, "inference_contract.json").write_text(json.dumps({"fps": 30}))
+            checkpoint = Path(root, "checkpoints/step-050000.pt")
+            checkpoint.parent.mkdir()
+            checkpoint.touch()
+            for selected in (root, str(checkpoint)):
+                handler, session, loop = self._handler()
+                response = handler.handle(SimpleNamespace(
+                    command=CMD_LOAD, model_path=selected, robot_type="ffw",
+                    task_instruction="", inference_hz=30, action_chunk_size=50,
+                ))
+                self.assertTrue(response.success, response.message)
+                self.assertTrue(loop.configures[-1]["per_step_actions"])
+
     def test_single_step_act_rejects_wrong_dataset_cadence(self):
         handler, session, loop = self._handler()
         with tempfile.TemporaryDirectory() as root:

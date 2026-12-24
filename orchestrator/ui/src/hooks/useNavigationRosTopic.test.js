@@ -185,8 +185,11 @@ test('delivers each BT status event before React batches topic state', async () 
 });
 
  test.each([
+  ['/joint_states', { name: ['head_joint1'], position: [0.3] }],
+  ['/arm_hand/joint_states', { name: ['finger_l_joint1'], position: [0.2] }],
   ['/amcl_pose', { pose: { pose: { position: { x: 1, y: 2 } } } }],
   ['/bt/active_nodes', { data: 'bt_1' }],
+  ['/groot/ttg', { data: JSON.stringify({ available: true, frames: 10, timestamp: 123 }) }],
 ])('sends a real ROSLIB subscription and receives %s', async (name, message) => {
   const ros = new ROSLIB.Ros();
   ros.isConnected = true;
@@ -199,7 +202,9 @@ test('delivers each BT status event before React batches topic state', async () 
       wrapper: ({ children }) => <Provider store={store}>{children}</Provider>,
     });
     await waitFor(() => expect(ros.socket.send).toHaveBeenCalled());
-    expect(JSON.parse(ros.socket.send.mock.calls[0][0])).toMatchObject({ op: 'subscribe', topic: name });
+    const request = JSON.parse(ros.socket.send.mock.calls[0][0]);
+    expect(request).toMatchObject({ op: 'subscribe', topic: name });
+    if (name.endsWith('/joint_states')) expect(request.type).toBe('sensor_msgs/msg/JointState');
     act(() => ros.emit(name, message));
     expect(view.result.current.topicData.data).toEqual(message);
     expect(view.result.current.status).toBe('connected');
