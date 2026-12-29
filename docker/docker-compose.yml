@@ -246,6 +246,9 @@ services:
       # false model-load failure while the container continues downloading.
       - INFERENCE_LOAD_TIMEOUT_SEC=${INFERENCE_LOAD_TIMEOUT_SEC:-7200}
       - LOAD_POLICY_TIMEOUT_S=${LOAD_POLICY_TIMEOUT_S:-7200}
+      # Optional BT docking on SG2 requires a measured swept radius.
+      - CYCLO_DOCK_MOTION=${CYCLO_DOCK_MOTION:-disabled}
+      - CYCLO_DOCK_RADIUS_M=${CYCLO_DOCK_RADIUS_M:-0}
       - CMD_VEL_LINEAR_DEADBAND=0.02
       - CMD_VEL_ANGULAR_DEADBAND=0.02
       - PYTHONUNBUFFERED=1

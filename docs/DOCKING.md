@@ -62,8 +62,22 @@ disabled by default.
   clearance check adds 65 mm. Verify scan coverage and self-returns on the
   intended platform. The block expects exclusive base control and an
   independent base watchdog. Nav2 action status checks are not a command mux.
-- The controller rejects corrections beyond 0.50 m or 0.45 rad. Speed caps
-  are 0.05 m/s and 0.10 rad/s. Final confirmation requires fresh observations,
+- The Cyclo Compose service passes the two motion settings through to BT.
+  Motion defaults to disabled and the radius to zero (invalid for motion).
+  Rebuild the Cyclo image for the editor and package changes.
+- SG2 on AI Worker `255571b` drops each command component below 0.10 in
+  magnitude. Both actions request exactly 0.10 m/s or 0.10 rad/s on one axis
+  at a time, correcting translation before yaw. For older targets, use
+  **Edit / Copy**, explicitly accept the SG2 rates, validate, save a new
+  version and save the task. Existing IDs keep their original limits.
+- Each command is scheduled for at most 160 ms, shortened near the goal
+  and by sensor expiry. A short step without progress can be followed by
+  a full window for steering reversal. A zero command, stationary feedback
+  and a fresh scan and observation are required between steps. Five steps
+  without progress stop the action. The software deadline does not guarantee
+  physical stopping distance or replace the base watchdog.
+- The controller rejects corrections beyond 0.50 m or 0.45 rad.
+  Final confirmation requires fresh observations,
   stationary odometry, at least five qualifying samples and at least 0.7 s.
   Default tolerances are 10 mm and 1 degree. Real approach reliability, braking
   distance, base deadband and timing under load require controlled hardware
