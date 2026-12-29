@@ -22,6 +22,8 @@ import { setSelectedNodeId } from '../../features/actionCanvas/actionCanvasSlice
 import { DEFAULT_PATHS } from '../../constants/paths';
 import { findPolicy, policyOptions, usePolicyCatalog } from '../../contexts/PolicyCatalogContext';
 
+const DockTeaching = React.lazy(() => import('./DockTeaching'));
+
 const NUMBER_PARAMS = new Set([
   'duration', 'angle_deg', 'lift_position', 'control_hz', 'inference_hz',
   'chunk_align_window_s', 'max_iterations', 'joint_threshold',
@@ -419,6 +421,12 @@ export default function BTParamPanel({
       ? ' !bg-[var(--mc-surface-hover)] !text-[var(--mc-text-subtle)] cursor-not-allowed'
       : '';
 
+    if (key === 'target' && ['VisionDock', 'LidarDock'].includes(nodeType)) {
+      return <React.Suspense fallback="Loading targets…">
+        <DockTeaching key={selectedNodeId} kind={nodeType} value={value}
+          timeout={localParams.timeout} onChange={id => commitParam('target', id)} />
+      </React.Suspense>;
+    }
     if (key === 'model') {
       const currentIsLegacy = value && !modelOptions.some((option) => option.policy_id === value);
       return (
@@ -501,7 +509,7 @@ export default function BTParamPanel({
       );
     }
 
-    if (NUMBER_PARAMS.has(key)) {
+    if (NUMBER_PARAMS.has(key) || (key === 'timeout' && ['VisionDock', 'LidarDock'].includes(nodeType))) {
       return (
         <input
           type="number"

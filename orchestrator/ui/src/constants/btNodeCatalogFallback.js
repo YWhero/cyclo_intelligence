@@ -125,4 +125,11 @@ export const FALLBACK_CATALOG = [
       { name: 'duration', type: 'number', default: '5.0' },
     ],
   },
+  ...['VisionDock', 'LidarDock'].map(tag => ({
+    tag, category: 'action',
+    ports: [
+      { name: 'target', type: 'string', default: '' },
+      { name: 'timeout', type: 'number', default: '60.0' },
+    ],
+  })),
 ];

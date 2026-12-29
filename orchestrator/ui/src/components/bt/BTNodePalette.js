@@ -97,7 +97,7 @@ function Section({ title, items, chipClass, onDragStart }) {
             className={`px-2.5 py-1.5 border ${chipClass} bg-[var(--mc-surface)] rounded-lg text-xs font-medium cursor-grab active:cursor-grabbing hover:shadow-sm hover:-translate-y-0.5 transition-all select-none`}
             title={item.tag}
           >
-            {item.tag}
+            {({ VisionDock: 'Vision Docking', LidarDock: 'LiDAR Docking' })[item.tag] || item.tag}
           </div>
         ))}
       </div>
