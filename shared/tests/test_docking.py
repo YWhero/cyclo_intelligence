@@ -108,7 +108,7 @@ def test_versions_and_sensor_binding(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'params', [{'speed': 0.1}, {'settle_s': 0}, {'yaw_rate': float('nan')}, {'other': 2}]
+    'params', [{'speed': 0.05}, {'speed': 0.101}, {'settle_s': 0}, {'yaw_rate': float('nan')}, {'other': 2}]
 )
 def test_bounds(params):
     with pytest.raises(ValueError):
@@ -120,7 +120,7 @@ def test_motion_confirmation():
     err = np.array([0.18, 0.02, 0.21])
     assert not gate.update(err, 1.0, True, False)[0].any()
     cmd, done = gate.update(err, 1.1, True, False)
-    assert not done and np.linalg.norm(cmd[:2]) <= 0.050001 and cmd[2] <= 0.1
+    assert not done and cmd.tolist() == [0.1, 0, 0]
     with pytest.raises(ValueError):
         gate.update(err, 1.1, False, False)
     gate.reset()
@@ -144,3 +144,62 @@ def test_stop_guards():
     for cloud in (p * 0.42, p[:20], np.empty((0, 2))):
         with pytest.raises(ValueError):
             check_clear(cloud, 0.4, cmd)
+
+
+def test_legacy_limit_is_not_silently_raised(tmp_path, monkeypatch):
+    monkeypatch.setenv('CYCLO_DOCKING_DIR', str(tmp_path))
+    record = targets.save(targets.teach('LidarDock', scan(), [0, 1]), 'Old')
+    record['settings']['speed'] = 0.05
+    targets.path(record['id']).write_text(json.dumps(record))
+    old = targets.load(record['id'], 'LidarDock')
+    assert old['settings']['speed'] == 0.05
+    with pytest.raises(ValueError, match='Edit / Copy'):
+        Controller(old['settings'])
+
+
+@pytest.mark.parametrize('initial', [
+    [0.18, 0, 0], [0, -0.02, 0], [0.008, 0.008, 0], [-0.14, 0.14, -0.06],
+    [0, 0, math.radians(3)], [0, 0, -math.radians(1.1)],
+])
+def test_sg2_axis_deadband_and_stopped_feedback(initial):
+    gate = Controller(targets.settings({}))
+    pose = np.asarray(initial, dtype=float)
+    for tick in range(100):
+        cmd, done = gate.update(pose.copy(), 1 + 0.4 * tick, True, False)
+        # AI Worker 255571b rejects sub-threshold components independently.
+        effective = np.where(np.abs(cmd) < 0.10, 0, cmd)
+        assert np.array_equal(effective, cmd)
+        assert np.linalg.norm(cmd) <= 0.10
+        if done:
+            assert np.linalg.norm(pose[:2]) <= 0.010 and abs(pose[2]) <= math.radians(1)
+            return
+        if cmd.any():
+            assert 0 < gate.duration <= 0.16
+            pose -= effective * gate.duration
+    pytest.fail('SG2 did not converge')
+
+
+def test_approach_and_stall():
+    gate = Controller(targets.settings({}))
+    pose = np.array([0.18, 0.02, 0.0])
+    gate.update(pose, 1.0, True, True)
+    assert not gate.update(pose, 1.1, False, True)[0].any()
+    for i in range(5):
+        cmd, _ = gate.update(pose, 1.2 + i * 0.1, True, True)
+        assert cmd.tolist() == [0.1, 0, 0]
+    with pytest.raises(ValueError, match='No docking progress'):
+        gate.update(pose, 1.7, True, True)
+
+
+def test_reversal_window_requires_a_failed_short_step_in_the_same_direction():
+    gate = Controller(targets.settings({}))
+    pose = np.array([0, 0, -0.02])
+    gate.update(pose, 1.0, True, False)
+    gate.update(pose, 1.1, True, False)
+    assert gate.duration == pytest.approx(0.13)
+    gate.update(pose, 1.5, True, False)
+    assert gate.duration == 0.16
+    gate.update(pose, 1.9, True, False)
+    assert gate.duration == pytest.approx(0.13)
+    gate.update(-pose, 2.3, True, False)
+    assert gate.duration == pytest.approx(0.13)

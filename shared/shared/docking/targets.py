@@ -24,8 +24,9 @@ from .geometry import (
 LIMITS = {
     'xy_mm': (10, 3, 30),
     'yaw_deg': (1, 0.2, 3),
-    'speed': (0.05, 0.01, 0.05),
-    'yaw_rate': (0.1, 0.02, 0.1),
+    # SG2 rejects each nonzero component below 0.10. Limit travel with time.
+    'speed': (0.10, 0.10, 0.10),
+    'yaw_rate': (0.10, 0.10, 0.10),
     'settle_s': (0.7, 0.7, 5),
     'x_mm': (0, -100, 100),
     'y_mm': (0, -100, 100),
@@ -34,10 +35,14 @@ LIMITS = {
 KINDS = ('VisionDock', 'LidarDock')
 
 
-def settings(values):
+def settings(values, *, stored=False):
     check(isinstance(values, dict) and not set(values) - LIMITS.keys(), 'Unknown parameters')
     result = {}
     for key, (default, low, high) in LIMITS.items():
+        if stored and key in ('speed', 'yaw_rate'):
+            # Keep old targets readable for Edit / Copy. Never raise a saved limit.
+            low = 0.01 if key == 'speed' else 0.02
+            check(key in values, 'Missing saved speed limit')
         value = float(values.get(key, default))
         check(low <= value <= high, f'{key} must be between {low} and {high}')
         result[key] = value
@@ -118,7 +123,7 @@ def load(key, kind, *, metadata_only=False):
         and data['schema'] == 1,
         'Docking sensor or version mismatch',
     )
-    data['settings'] = settings(data['settings'])
+    data['settings'] = settings(data['settings'], stored=True)
     return data
 
 

@@ -24,7 +24,8 @@ class DockRuntime:
         self.pub = self.sensors = self.worker = self.job = None
         self.nav = {}
         self.watch = None
-        self.lock = threading.Lock()
+        self.lock = threading.Condition()
+        self.after_stop = 0.0
 
     def start(self):
         check(os.getenv('CYCLO_DOCK_MOTION') == 'enabled', 'Dock motion disabled by deployment')
@@ -62,22 +63,29 @@ class DockRuntime:
             )
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.pub = self.node.create_publisher(Twist, '/cmd_vel', 1)
-        self.shutdown = threading.Event()
+        self.shutdown = False
         self.watch = threading.Thread(target=self.watchdog, daemon=True)
         self.watch.start()
 
     def watchdog(self):
-        while not self.shutdown.wait(0.025):
-            with self.lock:
-                if self.expires and time.monotonic() >= self.expires:
-                    self.pub.publish(Twist())
-                    self.expires = 0
+        with self.lock:
+            while not self.shutdown:
+                if not self.expires:
+                    self.lock.wait()
+                    continue
+                remaining = self.expires - time.monotonic()
+                if remaining > 0:
+                    self.lock.wait(remaining)
+                else:
+                    self.brake()
 
     def brake(self):
         with self.lock:
             if self.pub and self.expires:
                 self.pub.publish(Twist())
-            self.expires = 0
+                self.expires = 0
+                # Wait through SG2's ten-sample odometry window at 100 Hz.
+                self.after_stop = self.sensors.now() + 0.10
 
     def step(self):
         now = time.monotonic()
@@ -93,13 +101,23 @@ class DockRuntime:
             scan, points = data.scan()
             if not self.acquired:
                 check(now - self.start_time > 0.55 and stopped(odom), 'Wait for stationary base')
+            with self.lock:
+                active = self.active_cmd if self.expires else None
+                after_stop = self.after_stop
+            if active is not None:
+                check_clear(points, self.radius, active)
+                return False
+            if after_stop and (
+                min(stamp(odom), stamp(scan)) <= after_stop or not stopped(odom)
+            ):
+                return False
             if self.job is not None and data.now() - self.last > 0.5:
                 raise ValueError('Registration deadline expired')
             if self.job is None:
-                if self.record['kind'] == 'LidarDock' and stamp(scan) <= self.last:
+                if self.record['kind'] == 'LidarDock' and stamp(scan) <= max(self.last, after_stop):
                     return False
                 frame = data.frame(scan=(scan, points))
-                if frame['stamp'] > self.last:
+                if frame['stamp'] > max(self.last, after_stop):
                     self.last = frame['stamp']
                     self.job = self.worker.submit(locate, self.record, frame, not self.fine)
                 return False
@@ -131,14 +149,15 @@ class DockRuntime:
         msg.linear.x, msg.linear.y, msg.angular.z = map(float, cmd)
         with self.lock:
             ttl = min(
-                0.16,
                 0.5 - (data.now() - self.last),
                 0.35 - (data.now() - stamp(scan)),
                 0.3 - (data.now() - stamp(odom)),
             )
             check(ttl > 0.025, 'Feedback expired during processing')
-            self.expires = time.monotonic() + ttl
+            self.active_cmd = cmd
+            self.expires = time.monotonic() + min(self.control.duration, ttl)
             self.pub.publish(msg)
+            self.lock.notify()
         return False
 
     def tick(self):
@@ -157,7 +176,9 @@ class DockRuntime:
     def reset(self):
         self.brake()
         if self.watch:
-            self.shutdown.set()
+            with self.lock:
+                self.shutdown = True
+                self.lock.notify()
             self.watch.join()
             self.watch = None
         if self.worker:

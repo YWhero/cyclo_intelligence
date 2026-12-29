@@ -104,7 +104,8 @@ def test_loader_and_default_no_motion(api):
     node.create_subscription.assert_not_called()
 
 
-def test_mock_control_and_stop(api, monkeypatch):
+@pytest.mark.parametrize('stop', ['navigation', 'watchdog', 'obstacle'])
+def test_mock_control_and_stop(api, monkeypatch, stop):
     """No ROS graph. An active navigation goal must brake an ongoing action."""
     runtime = pytest.importorskip('orchestrator.bt.actions._dock_runtime')
     from shared.docking import targets
@@ -135,15 +136,38 @@ def test_mock_control_and_stop(api, monkeypatch):
     rt.job.set_result((error, {}))
     pub = rt.pub
     assert not rt.step()
-    assert 0 < pub.publish.call_args.args[0].linear.x <= 0.05
+    assert pub.publish.call_args.args[0].linear.x == 0.1
+    deadline = rt.expires
+    assert not rt.step()
+    assert rt.expires == deadline and pub.publish.call_count == 1
+    if stop == 'obstacle':
+        rt.sensors.scan.return_value[1][:] *= 0.4
+        assert rt.tick().name == 'FAILURE'
+        assert pub.publish.call_args.args[0].linear.x == 0
+        return
+    if stop == 'navigation':
+        rt.nav['follow_path'] = True
+        assert rt.tick().name == 'FAILURE'
+        assert pub.publish.call_args.args[0].linear.x == 0
+        action.node.destroy_publisher.assert_called_once_with(pub)
+        return
+
+    zero_sent = runtime.threading.Event()
+    pub.publish.side_effect = lambda msg: zero_sent.set()
+    rt.shutdown = False
+    rt.watch = runtime.threading.Thread(target=rt.watchdog, daemon=True)
+    rt.watch.start()
+    assert zero_sent.wait(timeout=0.5)
+    assert pub.publish.call_count == 2 and pub.publish.call_args.args[0].linear.x == 0
+    assert not rt.step()
+    rt.sensors.frame.assert_not_called()
+    rt.sensors.now.return_value = 21.21
+    monkeypatch.setattr(runtime, 'stamp', lambda msg: 21.2)
     rt.sensors.scan.reset_mock()
-    rt.last = 20.9
     rt.worker = Mock()
-    rt.sensors.frame.return_value = {'stamp': 21.0}
+    rt.sensors.frame.return_value = {'stamp': 21.2}
     assert not rt.step()
     rt.sensors.scan.assert_called_once_with()
     rt.sensors.frame.assert_called_once_with(scan=rt.sensors.scan.return_value)
-    rt.nav['follow_path'] = True
-    assert rt.tick().name == 'FAILURE'
-    assert pub.publish.call_args.args[0].linear.x == 0
+    rt.reset()
     action.node.destroy_publisher.assert_called_once_with(pub)

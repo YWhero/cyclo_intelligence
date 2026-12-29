@@ -104,6 +104,8 @@ function Studio({kind, current, limits, close, saved}) {
   const vision = kind==='VisionDock';
   const [name,setName] = useState(current?.name || '');
   const [settings,setSettings] = useState(current?.settings || Object.fromEntries(Object.entries(limits).map(([k,v]) => [k,v[0]])));
+  const fixedRates = Object.entries(limits).filter(([, [,min,max]]) => min === max);
+  const oldRates = fixedRates.some(([key,[rate]]) => settings[key] !== rate);
   const [draft,setDraft] = useState(null);
   const [shot,setShot] = useState(null);
   const [selection,select] = useState([]);
@@ -191,12 +193,16 @@ function Studio({kind, current, limits, close, saved}) {
         </main>
         <aside><label>Target name<input value={name} maxLength={64} onChange={e => setName(e.target.value)}/></label>
           <p>{draft?.approach ? 'Two-stage approach' : 'Single goal'} · Saves a new version.</p>
+          {oldRates && <button disabled={!!busy} onClick={() => {
+            setSettings({...settings,...Object.fromEntries(fixedRates.map(([key,[rate]]) => [key,rate]))});
+            setResult(null);
+          }}>Use SG2 steps (0.10 m/s, 0.10 rad/s) in this copy</button>}
           <div className="dock-grid">{Object.entries(limits).map(([key,[,min,max]]) =>
             <label key={key}>{labels[key]}<input type="number" min={min} max={max} step="any"
-              disabled={!!busy} value={settings[key]} onChange={e => {
+              disabled={!!busy || min===max} value={settings[key]} onChange={e => {
                 setSettings({...settings,[key]:e.target.value});setResult(null);
               }} /></label>)}</div>
-          <button disabled={!draft || !!shot || !!busy} onClick={() => run('validate')}>Validate · No motion</button>
+          <button disabled={oldRates || !draft || !!shot || !!busy} onClick={() => run('validate')}>Validate · No motion</button>
           <button className="primary" disabled={!name.trim() || !result?.stable || !!busy} onClick={() => run('save')}>Save &amp; use target</button>
         </aside>
       </div>

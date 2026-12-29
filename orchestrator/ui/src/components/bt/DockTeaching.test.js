@@ -65,3 +65,21 @@ test('a new LiDAR target needs two faces and a stable validation before save', a
     '/api/docking/targets/LidarDock','/api/docking/LidarDock/capture',
     '/api/docking/LidarDock/teach','/api/docking/LidarDock/validate','/api/docking/LidarDock/save']);
 });
+
+test('legacy caps require an explicit edit before revalidation',async () => {
+  const old = {...row,settings:{speed:0.05,yaw_rate:0.1}};
+  const responses = {LidarDock:{targets:[old],limits:{speed:[0.1,0.1,0.1],yaw_rate:[0.1,0.1,0.1]}},
+    open:{token:'draft',view}};
+  global.fetch = jest.fn(async url => ({ok:true,json:async()=>responses[url.split('/').pop()]}));
+  render(<DockTeaching kind="LidarDock" value={id}/>);
+  await screen.findByText(/Kitchen/);
+  fireEvent.click(screen.getByText('Edit / Copy'));
+  await screen.findByText('Recapture');
+  const validate = screen.getByText('Validate · No motion');
+  expect(validate.disabled).toBe(true);
+  fireEvent.click(screen.getByText(/Use SG2 steps/));
+  expect(validate.disabled).toBe(false);
+  expect(screen.getByLabelText(/Max speed/).value).toBe('0.1');
+  expect(old.settings.speed).toBe(0.05);
+  expect(screen.getByText('Save & use target').disabled).toBe(true);
+});
