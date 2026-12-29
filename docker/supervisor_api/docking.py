@@ -3,6 +3,10 @@
 import base64
 from copy import deepcopy
 from functools import wraps
+from importlib import import_module, util
+import os
+from pathlib import Path
+import sys
 import threading
 import time
 import uuid
@@ -12,6 +16,18 @@ from fastapi import APIRouter, HTTPException
 router = APIRouter(prefix='/docking')
 _cache = {}
 _lock = threading.Lock()
+
+
+def _lib(name):
+    # Like bt_support, load only this package from the checkout, outside the ROS workspace.
+    package = 'supervisor_api._docking'
+    if package not in sys.modules:
+        repo = Path(os.getenv('CYCLO_SUPERVISOR_API_REPO_MOUNT', Path(__file__).resolve().parents[2]))
+        spec = util.spec_from_file_location(package, repo / 'shared/shared/docking/__init__.py')
+        module = util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sys.modules.setdefault(package, module)
+    return import_module(f'{package}.{name}')
 
 
 def operation(func):
@@ -73,13 +89,13 @@ def summary(record):
 
 @router.get('/targets/{kind}')
 def catalog(kind: str):
-    from shared.docking import targets as t
+    t = _lib('targets')
 
     rows = []
     for f in t.root().glob('dock_*.json'):
         if not f.with_suffix('.hidden').exists():
             try:
-                rows.append(summary(t.load(f.stem, kind)))
+                rows.append(summary(t.load(f.stem, kind, metadata_only=True)))
             except (KeyError, ValueError, OSError, TypeError):
                 continue
     return dict(limits=t.LIMITS, targets=sorted(rows, key=lambda r: r['created'], reverse=True))
@@ -89,11 +105,11 @@ def catalog(kind: str):
 @operation
 def command(kind: str, op: str, body: dict):
     import numpy as np
-    from shared.docking import targets as t
+    t = _lib('targets')
 
     t.check(kind in t.KINDS, 'Unknown sensor')
     if op in ('capture', 'validate'):
-        from shared.docking.sensors import capture
+        capture = _lib('sensors').capture
     if op == 'capture':
         (frame,) = capture(kind)
         return dict(token=put(dict(frame=frame)), view=snapshot(frame))

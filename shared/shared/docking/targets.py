@@ -99,10 +99,17 @@ def path(key):
     return root() / (key + '.json')
 
 
-def load(key, kind):
+def load(key, kind, *, metadata_only=False):
     file = path(key)
     check(file.is_file() and not file.is_symlink(), 'Unknown docking target')
-    data = json.loads(file.read_text())
+    with file.open('rb') as stream:
+        header = stream.readline(4096) if metadata_only else b''
+        if header.endswith(b',\n'):
+            data = json.loads(header[:-2] + b'}')
+        else:
+            # Original single-line records remain readable.
+            stream.seek(0)
+            data = json.load(stream)
     check(
         isinstance(data, dict)
         and kind in KINDS
@@ -119,15 +126,25 @@ def save(target, name):
     name = name.strip()
     check(0 < len(name) <= 64 and name.isprintable(), 'Enter a target name (1–64 characters)')
     key = 'dock_' + uuid.uuid4().hex
-    record = dict(
-        target, id=key, schema=1, name=name, created=datetime.now(timezone.utc).isoformat()
+    metadata = dict(
+        id=key,
+        schema=1,
+        name=name,
+        kind=target['kind'],
+        settings=settings(target['settings']),
+        created=datetime.now(timezone.utc).isoformat(),
     )
+    payload = {k: v for k, v in target.items() if k not in metadata}
+    check('model' in payload, 'Missing docking model')
     root().mkdir(parents=True, exist_ok=True)
     dest = path(key)
     temp = dest.with_suffix('.tmp')
     try:
-        temp.write_text(json.dumps(record, allow_nan=False, separators=(',', ':')))
+        # Keep one atomic JSON document, with the small catalog fields on line one.
+        with temp.open('w', encoding='utf-8') as stream:
+            stream.write(json.dumps(metadata, allow_nan=False)[:-1] + ',\n')
+            stream.write(json.dumps(payload, allow_nan=False, separators=(',', ':'))[1:])
         temp.replace(dest)
     finally:
         temp.unlink(missing_ok=True)
-    return record
+    return {**metadata, **payload}

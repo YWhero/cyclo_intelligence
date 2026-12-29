@@ -39,8 +39,9 @@ def matrix(transform):
 
 
 class Sensors:
-    def __init__(self, node, kind, stereo=False):
-        self.node, self.kind, self.stereo = node, kind, stereo
+    def __init__(self, node, kind, teaching=False):
+        self.node, self.kind = node, kind
+        self.stereo = teaching and kind == 'VisionDock'
         self.base = os.getenv('CYCLO_DOCK_BASE', 'base_link')
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, node)
@@ -48,9 +49,11 @@ class Sensors:
         self.samples = {}
         try:
             self.subscribe('odom', Odometry, '/odom')
-            self.subscribe('scan', LaserScan, '/scan')
+            # Both motion actions still need the scan for collision checks.
+            if not self.stereo:
+                self.subscribe('scan', LaserScan, '/scan')
             if kind == 'VisionDock':
-                for side in ['left', 'right'] if stereo else ['left']:
+                for side in ['left', 'right'] if self.stereo else ['left']:
                     prefix = '/zed/zed_node/' + side
                     self.subscribe(side, CompressedImage, prefix + '/image_rect_color/compressed')
                     self.subscribe(side + '_info', CameraInfo, prefix + '/camera_info')
@@ -98,9 +101,9 @@ class Sensors:
         check(len(xy) >= 15, 'Insufficient scan coverage')
         return msg, xy @ t[:2, :2].T + t[:2, 3]
 
-    def frame(self):
+    def frame(self, scan=None):
         if self.kind == 'LidarDock':
-            msg, points = self.scan()
+            msg, points = self.scan() if scan is None else scan
             return dict(
                 kind=self.kind, stamp=stamp(msg), points=points, lines=line_candidates(points)
             )
@@ -170,7 +173,7 @@ def capture(kind, count=1):
     executor = SingleThreadedExecutor(context=ctx)
     executor.add_node(node)
     try:
-        data = Sensors(node, kind, stereo=True)
+        data = Sensors(node, kind, teaching=True)
         frames, reason, still = [], 'Waiting for sensors', None
         end = time.monotonic() + 6
         while time.monotonic() < end:

@@ -96,7 +96,9 @@ class DockRuntime:
             if self.job is not None and data.now() - self.last > 0.5:
                 raise ValueError('Registration deadline expired')
             if self.job is None:
-                frame = data.frame()
+                if self.record['kind'] == 'LidarDock' and stamp(scan) <= self.last:
+                    return False
+                frame = data.frame(scan=(scan, points))
                 if frame['stamp'] > self.last:
                     self.last = frame['stamp']
                     self.job = self.worker.submit(locate, self.record, frame, not self.fine)

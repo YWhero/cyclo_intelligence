@@ -19,7 +19,8 @@ app.include_router(docking.router)
 def api(tmp_path, monkeypatch):
     monkeypatch.setenv('CYCLO_DOCKING_DIR', str(tmp_path))
     monkeypatch.delenv('CYCLO_DOCK_MOTION', raising=False)
-    sensors = pytest.importorskip('shared.docking.sensors')
+    pytest.importorskip('rclpy')
+    sensors = docking._lib('sensors')
     points = np.vstack(
         [np.linspace([1.0, -0.5], [1.0, 0.5], 60), np.linspace([0.7, -2], [-0.5, -2], 60)]
     )
@@ -52,10 +53,22 @@ def test_validation_and_immutable_revision(api):
     assert post('open', id=key)['name'] == 'Test'
 
 
+def test_scan_only_skipped_for_vision_teaching(api, monkeypatch):
+    sensors = docking._lib('sensors')
+    monkeypatch.setattr(sensors, 'Buffer', Mock())
+    monkeypatch.setattr(sensors, 'TransformListener', Mock())
+    for kind in ('LidarDock', 'VisionDock'):
+        for teaching in (True, False):
+            data = sensors.Sensors(Mock(), kind, teaching=teaching)
+            assert ('scan' in data.samples) == (kind == 'LidarDock' or not teaching)
+            assert ('right' in data.samples) == (kind == 'VisionDock' and teaching)
+            data.close()
+
+
 def test_loader_and_default_no_motion(api):
     loader = pytest.importorskip('orchestrator.bt.bt_nodes_loader')
     from shared.docking import targets
-    from shared.docking.sensors import capture
+    capture = docking._lib('sensors').capture
 
     record = targets.save(targets.teach('LidarDock', capture('LidarDock')[0], [0, 1]), 'Station')
     node = Mock()
@@ -77,8 +90,9 @@ def test_mock_control_and_stop(api, monkeypatch):
     """No ROS graph. An active navigation goal must brake an ongoing action."""
     runtime = pytest.importorskip('orchestrator.bt.actions._dock_runtime')
     from shared.docking import targets
-    from shared.docking.sensors import capture
     from concurrent.futures import Future
+
+    capture = docking._lib('sensors').capture
 
     action = Mock()
     action.record = targets.teach('LidarDock', capture('LidarDock')[0], [0, 1])
@@ -104,6 +118,13 @@ def test_mock_control_and_stop(api, monkeypatch):
     pub = rt.pub
     assert not rt.step()
     assert 0 < pub.publish.call_args.args[0].linear.x <= 0.05
+    rt.sensors.scan.reset_mock()
+    rt.last = 20.9
+    rt.worker = Mock()
+    rt.sensors.frame.return_value = {'stamp': 21.0}
+    assert not rt.step()
+    rt.sensors.scan.assert_called_once_with()
+    rt.sensors.frame.assert_called_once_with(scan=rt.sensors.scan.return_value)
     rt.nav['follow_path'] = True
     assert rt.tick().name == 'FAILURE'
     assert pub.publish.call_args.args[0].linear.x == 0

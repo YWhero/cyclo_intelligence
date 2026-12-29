@@ -1,5 +1,6 @@
 """Synthetic calibrated inputs. No ROS graph, camera or base needed."""
 
+import json
 import math
 
 import cv2
@@ -80,6 +81,17 @@ def test_two_faces_and_offset():
     ambiguous['lines'].append(ambiguous['lines'][0])
     with pytest.raises(ValueError):
         targets.locate(target, ambiguous)
+
+
+def test_catalog_reads_header_and_supports_original_records(tmp_path, monkeypatch):
+    monkeypatch.setenv('CYCLO_DOCKING_DIR', str(tmp_path))
+    record = targets.save(targets.teach('LidarDock', scan(), [0, 1]), 'Station')
+    key = record['id']
+    header = targets.load(key, 'LidarDock', metadata_only=True)
+    assert 'model' not in header and header['name'] == 'Station'
+    assert targets.load(key, 'LidarDock') == record
+    targets.path(key).write_text(json.dumps(record))
+    assert targets.load(key, 'LidarDock', metadata_only=True)['name'] == 'Station'
 
 
 def test_versions_and_sensor_binding(tmp_path, monkeypatch):
