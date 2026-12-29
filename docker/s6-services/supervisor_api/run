@@ -6,7 +6,7 @@
 set -e
 
 export PYTHONUNBUFFERED=1
-export PYTHONPATH=/opt/supervisor_api:${PYTHONPATH}
+export PYTHONPATH=/opt/supervisor_api:${PYTHONPATH}:${CYCLO_SUPERVISOR_API_REPO_MOUNT:-/root/ros2_ws/src/cyclo_intelligence}/shared
 
 # The Navigation grid WebSocket uses an in-process rclpy subscriber, and
 # navigation API one-shot ROS CLI commands inherit this process environment.

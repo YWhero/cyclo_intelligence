@@ -1355,6 +1355,8 @@ _include_router_with_eager_routes(app, navigation_router)
 _include_router_with_eager_routes(app, navigation_spots_router)
 _include_router_with_eager_routes(app, navigation_missions_router)
 _include_router_with_eager_routes(app, bt_trees_router)
+_docking_module = _load_sibling_module("docking", "docking.py")
+_include_router_with_eager_routes(app, _docking_module.router)
 
 
 @app.get("/robots/{robot_type}/topic-keys")
