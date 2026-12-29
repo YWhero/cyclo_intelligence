@@ -28,7 +28,8 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setattr(sensors, 'capture', lambda kind, count=1: [frame] * count)
     with TestClient(app) as client:
         yield client
-    docking._cache.clear()
+    for token in list(docking._cache):
+        docking.discard(token)
 
 
 def test_validation_and_immutable_revision(api):
@@ -40,6 +41,7 @@ def test_validation_and_immutable_revision(api):
     cap = post('capture')
     post('teach', 422, capture=cap['token'], selection=[0, 0])
     token = post('teach', capture=cap['token'], selection=[0, 1])['token']
+    assert list(docking._cache) == [token]
     post('save', 422, token=token, name='Test', settings={})
     assert post('validate', token=token, settings={})['stable']
     post('save', 422, token=token, name='Test', settings={'x_mm': 12})
@@ -48,9 +50,25 @@ def test_validation_and_immutable_revision(api):
     assert api.get('/docking/targets/LidarDock').json()['targets'] == [record]
     assert not api.get('/docking/targets/VisionDock').json()['targets']
     assert api.post('/docking/VisionDock/open', json={'id': key}).status_code == 422
-    post('archive', id=key)
-    assert not api.get('/docking/targets/LidarDock').json()['targets']
+    assert not docking._cache
+    draft = post('open', id=key)['token']
+    shot = post('capture')['token']
+    new = post('capture', capture=shot)['token']
+    assert set(docking._cache) == {draft, new}
+    post('release', token=draft, capture=new)
+    assert not docking._cache
     assert post('open', id=key)['name'] == 'Test'
+
+
+def test_expiry_without_another_capture(api, monkeypatch):
+    timer = Mock()
+    monkeypatch.setattr(docking.threading, 'Timer', timer)
+    token = docking.put({'frame': {}})
+    seconds, callback = timer.call_args.args
+    assert seconds == 900
+    timer.return_value.start.assert_called_once()
+    callback(*timer.call_args.kwargs['args'])
+    assert token not in docking._cache
 
 
 def test_scan_only_skipped_for_vision_teaching(api, monkeypatch):

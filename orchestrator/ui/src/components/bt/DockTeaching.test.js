@@ -1,7 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import DockTeaching from './DockTeaching';
-import { parseBTXml } from '../../utils/btTreeParser';
 import { FALLBACK_CATALOG } from '../../constants/btNodeCatalogFallback';
 
 jest.mock('react-redux', () => ({ useSelector: fn => fn({ros:{rosHost:'localhost'}}) }));
@@ -13,17 +12,29 @@ const id = 'dock_'+'a'.repeat(32);
 const row = {name:'Kitchen', id, settings:{xy_mm:10}};
 const view = {points:[], lines:[{ends:[[1,0],[1,1]],span:1},{ends:[[0,2],[1,2]],span:1}]};
 
-test.each(['LidarDock','VisionDock'])('%s saves a standalone test tree with a pinned target',async kind => {
-  global.fetch = jest.fn(async () => ({ok:true,json:async()=>({targets:[row]}),text:async()=>'{}'}));
-  render(<DockTeaching kind={kind} value={id} timeout="74" />);
+test.each(['LidarDock','VisionDock'])('%s selects a target without creating another task',async kind => {
+  const change = jest.fn();
+  global.fetch = jest.fn(async () => ({ok:true,json:async()=>({targets:[row]})}));
+  render(<DockTeaching kind={kind} value="" onChange={change}/>);
   await screen.findByText(/Kitchen/);
-  fireEvent.click(screen.getByText('Create test task'));
-  await screen.findByText(/Action Canvas/);
-  const [endpoint,req] = global.fetch.mock.calls[1];
-  expect(endpoint).toBe('/api/bt/trees');
-  const xml = JSON.parse(req.body).content;
-  expect(parseBTXml(xml).nodes[1].data).toMatchObject({nodeType:kind,params:{target:id,timeout:'74'}});
+  fireEvent.change(screen.getByLabelText('Docking target'),{target:{value:id}});
+  expect(change).toHaveBeenCalledWith(id);
+  expect(global.fetch).toHaveBeenCalledTimes(1);
   expect(FALLBACK_CATALOG.filter(n=>n.tag===kind)).toHaveLength(1);
+});
+
+test('closing the editor releases both the draft and its pending recapture',async () => {
+  const responses = {LidarDock:{targets:[row],limits:{}},open:{token:'draft',view},capture:{token:'shot',view}};
+  global.fetch = jest.fn(async url => ({ok:true,json:async()=>responses[url.split('/').pop()]}));
+  render(<DockTeaching kind="LidarDock" value={id}/>);
+  await screen.findByText(/Kitchen/);
+  fireEvent.click(screen.getByText('Edit / Copy'));
+  fireEvent.click(await screen.findByText('Recapture'));
+  await screen.findByText('Cancel capture');
+  fireEvent.click(screen.getByText('Close'));
+  const [path,req] = global.fetch.mock.calls.at(-1);
+  expect(path).toBe('/api/docking/LidarDock/release');
+  expect(JSON.parse(req.body)).toEqual({token:'draft',capture:'shot'});
 });
 
 test('a new LiDAR target needs two faces and a stable validation before save', async () => {

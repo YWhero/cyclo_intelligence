@@ -1,7 +1,6 @@
 """Read-only sensor acquisition and immutable docking targets. No command endpoints."""
 
 import base64
-from copy import deepcopy
 from functools import wraps
 from importlib import import_module, util
 import os
@@ -47,15 +46,25 @@ def operation(func):
     return guarded
 
 
+def discard(token):
+    entry = _cache.pop(token, None)
+    if entry:
+        entry[2].cancel()
+
+
+def expire(token):
+    with _lock:
+        discard(token)
+
+
 def put(data):
-    now = time.monotonic()
-    for key, (until, _) in list(_cache.items()):
-        if until < now:
-            del _cache[key]
     while len(_cache) >= 16:
-        del _cache[next(iter(_cache))]
+        discard(next(iter(_cache)))
     token = uuid.uuid4().hex
-    _cache[token] = (now + 900, data)
+    timer = threading.Timer(900, expire, args=(token,))
+    timer.daemon = True
+    _cache[token] = (time.monotonic() + 900, data, timer)
+    timer.start()
     return token
 
 
@@ -66,10 +75,10 @@ def get(token, field):
 
 
 def snapshot(frame):
-    import cv2
-
     if frame['kind'] == 'LidarDock':
         return dict(points=frame['points'].tolist(), lines=frame['lines'], width=800, height=800)
+    import cv2
+
     image = frame['left']
     ok, buf = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 90])
     if not ok:
@@ -101,10 +110,20 @@ def catalog(kind: str):
     return dict(limits=t.LIMITS, targets=sorted(rows, key=lambda r: r['created'], reverse=True))
 
 
+@router.post('/{kind}/release')
+def release(kind: str, body: dict):
+    with _lock:
+        for key in ('token', 'capture'):
+            if isinstance(body.get(key), str):
+                discard(body[key])
+    return {'released': True}
+
+
 @router.post('/{kind}/{op}')
 @operation
 def command(kind: str, op: str, body: dict):
     import numpy as np
+
     t = _lib('targets')
 
     t.check(kind in t.KINDS, 'Unknown sensor')
@@ -112,12 +131,11 @@ def command(kind: str, op: str, body: dict):
         capture = _lib('sensors').capture
     if op == 'capture':
         (frame,) = capture(kind)
-        return dict(token=put(dict(frame=frame)), view=snapshot(frame))
-    if op in ('open', 'archive'):
+        view = snapshot(frame)
+        discard(body.get('capture'))
+        return dict(token=put(dict(frame=frame)), view=view)
+    if op == 'open':
         record = t.load(body['id'], kind)
-        if op == 'archive':
-            t.path(record['id']).with_suffix('.hidden').touch()
-            return {'archived': True}
         return dict(
             token=put(dict(record=record)),
             view=record['view'],
@@ -125,18 +143,23 @@ def command(kind: str, op: str, body: dict):
             approach='approach' in record,
             selection=record['selection'],
         )
-    if op == 'teach':
+    if op not in ('teach', 'approach', 'validate', 'save'):
+        raise ValueError('Unknown docking operation')
+    if op != 'teach':
+        draft = get(body['token'], 'record')
+        record = dict(draft['record'])
+        t.check(record['kind'] == kind, 'Incorrect sensor')
+    if op in ('teach', 'approach'):
         frame = get(body['capture'], 'frame')['frame']
-        record = t.teach(kind, frame, body['selection'])
-        record.update(view=snapshot(frame), selection=body['selection'])
-        return dict(token=put(dict(record=record)), pixels=record['model'].get('pixels', []))
-    draft = get(body['token'], 'record')
-    record = deepcopy(draft['record'])
-    t.check(record['kind'] == kind, 'Incorrect sensor')
-    if op == 'approach':
-        frame = get(body['capture'], 'frame')['frame']
-        t.add_approach(record, frame, body['selection'])
-        return dict(token=put(dict(record=record)), pixels=record['approach']['pixels'])
+        if op == 'teach':
+            record = t.teach(kind, frame, body['selection'])
+            record.update(view=snapshot(frame), selection=body['selection'])
+        else:
+            t.add_approach(record, frame, body['selection'])
+        discard(body.get('token'))
+        discard(body['capture'])
+        model = record['model' if op == 'teach' else 'approach']
+        return dict(token=put(dict(record=record)), pixels=model.get('pixels', []))
     record['settings'] = t.settings(body['settings'])
     if op == 'validate':
         draft.pop('validated', None)
@@ -157,7 +180,7 @@ def command(kind: str, op: str, body: dict):
             quality=observations[-1][1],
             view=snapshot(frames[-1]),
         )
-    if op == 'save':
-        t.check(draft.get('validated') == record['settings'], 'Validate the current settings first')
-        return summary(t.save(record, body['name']))
-    raise ValueError('Unknown docking operation')
+    t.check(draft.get('validated') == record['settings'], 'Validate the current settings first')
+    saved = t.save(record, body['name'])
+    discard(body['token'])
+    return summary(saved)

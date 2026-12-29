@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { useSelector } from 'react-redux';
 import { CYCLO_WEB_VIDEO_SERVER_PORT } from '../../config/runtimeConfig';
 import { useNavigationRosTopic } from '../../hooks/useNavigationRosTopic';
-import { saveBtTree } from '../../features/actionCanvas/btTreesApi';
 import './DockTeaching.css';
 
 const labels = {
@@ -94,6 +93,13 @@ function Photo({view, selection, pick, tool, pixels, quality}) {
   </svg>;
 }
 
+function release(kind, tokens) {
+  if (tokens.token || tokens.capture) {
+    // The supervisor also expires abandoned sessions if the tab loses connectivity.
+    request(kind+'/release', tokens).catch(() => {});
+  }
+}
+
 function Studio({kind, current, limits, close, saved}) {
   const vision = kind==='VisionDock';
   const [name,setName] = useState(current?.name || '');
@@ -105,32 +111,39 @@ function Studio({kind, current, limits, close, saved}) {
   const [result,setResult] = useState(null);
   const [busy,setBusy] = useState('');
   const [error,setError] = useState('');
-  const mounted = useRef(true);
+  const held = useRef(null);
   useEffect(() => {
-    mounted.current = true;
-    let active = true;
+    const session = {};
+    held.current = session;
     if (current) {
       setBusy('Opening');
-      request(kind+'/open',{id: current.id}).then(d => { if (active) setDraft(d); })
-        .catch(e => active && setError(e.message)).finally(() => active && setBusy(''));
+      request(kind+'/open',{id: current.id}).then(d => {
+        if (held.current !== session) return release(kind, {token:d.token});
+        session.token = d.token;
+        setDraft(d);
+      }).catch(e => held.current === session && setError(e.message))
+        .finally(() => held.current === session && setBusy(''));
     }
-    return () => { active = false; mounted.current = false; };
+    return () => { held.current = null; release(kind, session); };
   },[kind,current]);
   const run = async (op,extra={}) => {
+    const session = held.current;
     setBusy(op); setError(''); setResult(null);
     try {
       const data = await request(kind+'/'+op,{token:draft?.token,capture:shot?.token,
         settings,selection,name,...extra});
-      if (!mounted.current) return;
-      if (op==='capture') {setShot(data);select([]);}
+      if (held.current !== session) return release(kind, {token:data.token});
+      if (op==='capture') {session.capture=data.token;setShot(data);select([]);}
       if (op==='teach' || op==='approach') {
+        session.capture = undefined;
+        session.token = data.token;
         setDraft({...data,view:shot.view,selection,approach:op==='approach'});
         setShot(null);
       }
       if (op==='validate') setResult(data);
-      if (op==='save') saved(data);
-    } catch(e) {setError(e.message);}
-    finally {if (mounted.current) setBusy('');}
+      if (op==='save') {session.token=undefined;saved(data);}
+    } catch(e) {if (held.current === session) setError(e.message);}
+    finally {if (held.current === session) setBusy('');}
   };
   const view = result?.view || shot?.view || draft?.view;
   const pick = !shot || busy ? null : item => select(old => vision ? [...old,item] :
@@ -153,7 +166,11 @@ function Studio({kind, current, limits, close, saved}) {
             {shot && vision && Object.entries(tools).map(([k,v]) => <button key={k} aria-pressed={tool===k} onClick={() => setTool(k)}>{v}</button>)}
             {shot && <><button disabled={!!busy} onClick={() => select(selection.slice(0,-1))}>Undo</button>
               <button disabled={!!busy} onClick={() => select([])}>Reset</button>
-              {draft && <button disabled={!!busy} onClick={() => setShot(null)}>Cancel capture</button>}</>}
+              {draft && <button disabled={!!busy} onClick={() => {
+                release(kind, {capture:shot.token});
+                held.current.capture = undefined;
+                setShot(null);
+              }}>Cancel capture</button>}</>}
           </div>
           <p>{!view ? 'Stop at the desired final pose, then capture.' : shot ? vision ?
             'Drag over fixed texture or click corners. Cyan dots suggest features. Spread selections across the image.' :
@@ -187,7 +204,7 @@ function Studio({kind, current, limits, close, saved}) {
   </div>,document.body);
 }
 
-export default function DockTeaching({kind,value,timeout,onChange}) {
+export default function DockTeaching({kind,value,onChange}) {
   const [catalog,setCatalog] = useState(null);
   const [edit,setEdit] = useState(false);
   const [note,setNote] = useState('');
@@ -197,17 +214,6 @@ export default function DockTeaching({kind,value,timeout,onChange}) {
     return () => {active = false;};
   },[kind]);
   const current = catalog?.targets.find(t => t.id===value);
-  const testTree = async () => {
-    const filename = 'test_'+value+'.xml';
-    const seconds = Number(timeout || 60);
-    if (!/^dock_[0-9a-f]{32}$/.test(value) || !(seconds>=5 && seconds<=180)) {
-      setNote('Check target and timeout'); return;
-    }
-    try {
-      await saveBtTree({filename,content:`<root main_tree_to_execute="Test"><BehaviorTree ID="Test"><Sequence><${kind} target="${value}" timeout="${seconds}"/></Sequence></BehaviorTree></root>`});
-      setNote('Open '+filename+' in Action Canvas to run this block alone.');
-    } catch(e) { setNote(e.message); }
-  };
   return <div className="dock-target">
     <select aria-label="Docking target" value={value || ''} onChange={e => {onChange(e.target.value);setNote('');}}>
       <option value="">Choose target</option>
@@ -217,15 +223,6 @@ export default function DockTeaching({kind,value,timeout,onChange}) {
     <div className="dock-tools">
       <button disabled={!catalog} onClick={() => setEdit('new')}>+ New</button>
       <button disabled={!current} onClick={() => setEdit('edit')}>Edit / Copy</button>
-      <button disabled={!current} onClick={testTree}>Create test task</button>
-      <button disabled={!current} onClick={async () => {
-        if (!window.confirm('Hide this version from the list? Saved tasks can still run it.')) return;
-        try {
-          await request(kind+'/archive',{id:value});
-          setCatalog({...catalog,targets:catalog.targets.filter(t => t.id!==value)});
-          setNote('Archived. Existing tasks still use this version.');
-        } catch(e) {setNote(e.message);}
-      }}>Archive</button>
     </div>
     {note && <p>{note}</p>}
     {edit && <Studio kind={kind} current={edit==='edit'?current:null} limits={catalog.limits}

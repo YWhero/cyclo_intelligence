@@ -424,7 +424,7 @@ export default function BTParamPanel({
     if (key === 'target' && ['VisionDock', 'LidarDock'].includes(nodeType)) {
       return <React.Suspense fallback="Loading targets…">
         <DockTeaching key={selectedNodeId} kind={nodeType} value={value}
-          timeout={localParams.timeout} onChange={id => commitParam('target', id)} />
+          onChange={id => commitParam('target', id)} />
       </React.Suspense>;
     }
     if (key === 'model') {

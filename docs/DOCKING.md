@@ -7,7 +7,7 @@ disabled by default.
 
 ## Operator workflow
 
-1. Add **Vision Docking** or **LiDAR Docking** under Actions. Open the block,
+1. Add **VisionDock** or **LidarDock** under Actions. Open the block,
    choose **+ New**, and name the station. Stop the base at the desired final
    pose. Set the head, arms and lift to a repeatable configuration before capture.
    The block does not command those joints.
@@ -33,12 +33,11 @@ disabled by default.
    from four different sensor timestamps. Stability measures repeatability,
    not absolute physical accuracy or clearance along an entire route.
 5. **Save & use target** writes a new immutable ID. Save the task too.
-   **Edit / Copy** starts from an existing record. Archive hides a version
-   without invalidating old tasks. Changing the parameters requires validation
-   again. A draft is held in the single supervisor process for up to 15 minutes
-   and may be evicted after 16 entries. Store the goal before closing the editor.
-6. **Create test task** saves a single-action XML under Action Canvas. It never
-   starts execution. Review this task before using the existing Run/Stop controls.
+   **Edit / Copy** starts from an existing record. Changing parameters
+   requires fresh validation. Saving or closing releases the draft. Abandoned
+   drafts expire after 15 minutes and may be evicted after 16 entries.
+6. To review one block separately, create a task in Action Canvas with just
+   that action and select the saved target. Review it before using Run/Stop.
 
 ## Integration and limits
 
