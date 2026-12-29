@@ -29,6 +29,7 @@ package_name = 'shared'
 packages = [
     package_name,
     f'{package_name}.io',
+    f'{package_name}.docking',
     f'{package_name}.robot_configs',
 ]
 
