@@ -9,7 +9,7 @@ import pytest
 
 from shared.docking import targets
 from shared.docking.control import check_clear, Controller
-from shared.docking.geometry import line_candidates, rot
+from shared.docking.geometry import line_candidates, mask_for, rot
 
 AREA = [{'type': 'area', 'xy': [10, 10, 620, 460]}]
 
@@ -55,6 +55,15 @@ def test_stereo_metric_registration_and_approach():
     np.testing.assert_allclose(pose, [0.0, 0.095, 0.0], atol=0.008)
     with pytest.raises(ValueError):
         targets.locate(target, stereo(38), allow_approach=False)
+
+
+def test_line_mask_limits_feature_sampling_to_the_selected_strip():
+    image = np.zeros((128, 240), dtype=np.uint8)
+    line = {'type': 'line', 'xy': [40, 64, 200, 64]}
+    mask = mask_for(image, [line])
+    assert np.all(mask[46:83, 120] == 255)
+    assert not mask[:46, 120].any() and not mask[83:, 120].any()
+    assert not mask[64, 0] and not mask[64, -1]
 
 
 def test_degenerate_stereo_and_masks():

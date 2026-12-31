@@ -127,7 +127,7 @@ def mask_for(image, regions):
         if typ == 'point':
             cv2.circle(mask, (x, y), 32, 255, -1)
         elif typ == 'line':
-            cv2.line(mask, (x, y), (u, v), 36, 255)
+            cv2.line(mask, (x, y), (u, v), color=255, thickness=36)
         elif typ == 'ring':
             cv2.ellipse(
                 mask,
